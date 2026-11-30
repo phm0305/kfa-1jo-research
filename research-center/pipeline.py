@@ -25,7 +25,7 @@ import dummy
 from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, is_blank, now_kst
 from dart_doc import COMPANY_SOURCE, DOC_SOURCE_BUSINESS, excerpts, fetch_document, industry_code, load_document, report_rcept_no, segment_sales
 from excerpt_check import excerpt_check
-from engine import (FIX, METRIC_SPECS, UNITS, ask_claims, build_sources, check_claims, claims_prompt,
+from engine import (FIX, METRIC_COLUMNS, METRIC_SPECS, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
                     compute_metrics, load_claims, render_check, with_ids)
 from layout import PAGES, PREFIX_PAGES
 from market import (PER_SHARE_ITEMS, PRICE_METRICS, VALUATION_NAMES, current_price, owner_records, price_problem, price_records, share_records,
@@ -175,6 +175,7 @@ def build_bundle(stock_code, year, n_years, api_key):
     records = pd.concat([records, owners], ignore_index=True)
     metrics = pd.concat([metrics, valuation_metrics(records, prices, shares, stale, year, len(metrics) + 1, owner_error)],
                         ignore_index=True)
+    metrics = pd.concat([metrics, export_share_metrics(segments, stock_code, years, len(metrics) + 1)], ignore_index=True)
     return Bundle(stock_code, name, year, records, metrics, sources, segments, tuple(found), tuple(problems),
                   code, code_problem, prices, price_error, stale, shares, shares_error)
 
@@ -194,6 +195,8 @@ def append_source(sources, collect):
             tagged.assign(source_id=sid), "")
 
 
+EXPORT_SHARE = "수출 비중"
+EXPORT_FORMULA = "II-4 매출실적 표 총계 줄의 수출 ÷ 합계 × 100"
 NOT_A_PRODUCT = ("합계", "총계", "소계", "에누리", "기타")
 
 
@@ -217,6 +220,31 @@ def main_product(bundle):
     if real.empty:
         return "", f"II-4 매출실적 표에 {bundle.year}년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)"
     return real.loc[real["값"].astype(float).idxmax(), "품목"], ""
+
+
+def export_share_metrics(segments, stock_code, years, first_number):
+    """수출 비중 per year, numbered from first_number: the II-4 총계 row's 수출 ÷ its 합계 × 100, computed by the
+    engine so its rules for missing, flagged and non-positive inputs hold. The 총계 row is the one dart_doc checks
+    the table against: the product whose name contains 총계."""
+    rows = business_products(segments)
+    names = rows.loc[rows["품목"].fillna("").str.contains("총계"), "품목"].drop_duplicates().tolist()
+    reason = ("II-4 매출실적 표의 품목 줄이 묶음에 없음" if rows.empty else
+              f"II-4 매출실적 표의 총계 줄을 하나로 못 고름: {names}" if len(names) != 1 else
+              "II-4 매출실적 표 총계 줄에 수출 칸이 없음 (내수·수출 구분이 없는 표)"
+              if not ((rows["품목"] == names[0]) & (rows["종류"] == "수출")).any() else "")
+    out = []
+    for y in years:
+        if reason:
+            out.append(pd.DataFrame([{"지표": EXPORT_SHARE, "값": None, "단위": "%", "계산식": EXPORT_FORMULA, "입력 rid": [],
+                                      "source_id": [], "기준일": f"{y}-12-31", "상태": REVIEW, "이유": reason}],
+                                    columns=METRIC_COLUMNS))
+            continue
+        export, total = f"품목 매출({names[0]}, 수출)", f"품목 매출({names[0]}, 합계)"
+        spec = MetricSpec(EXPORT_SHARE, "%", f"{export} ÷ {total} × 100", "ratio", (export, total))
+        out.append(compute_metrics(rows, [spec], stock_code, f"{y}-12-31"))
+    metrics = pd.concat(out, ignore_index=True)
+    metrics["metric_id"] = [f"M{n}" for n in range(first_number, first_number + len(metrics))]
+    return metrics
 
 
 def main_product_line(bundle):

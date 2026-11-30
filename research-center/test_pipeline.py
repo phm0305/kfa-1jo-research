@@ -361,3 +361,19 @@ def test_the_chart_follows_the_largest_real_product_and_says_why_when_there_is_n
     assert w.report_data(leftovers, {}, None)["industry"]["series_label"] == w.NEED
     assert p.main_product(leftovers) == ("", "II-4 매출실적 표에 2025년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)")
     assert p.main_product(fake_bundle("004370", 2025, 2, "key"))[1] == "II-4 매출실적 표의 품목 줄이 묶음에 없음"
+
+
+def test_export_share_is_a_checkable_metric_from_the_total_row_and_blank_with_a_reason_without_exports():
+    bundle = sales_bundle(NONGSHIM_SALES)
+    metrics = p.export_share_metrics(bundle.segments, "004370", [2024, 2025], 2)
+    assert metrics["metric_id"].tolist() == ["M2", "M3"]
+    assert [round(v, 2) for v in metrics["값"]] == [10.01, 9.63]
+    assert metrics["입력 rid"].iloc[1] == ["004370|품목 매출(매출총계, 수출)|연결|2025-12-31|" + p.DOC_SOURCE_BUSINESS,
+                                         "004370|품목 매출(매출총계, 합계)|연결|2025-12-31|" + p.DOC_SOURCE_BUSINESS]
+    claim = {"claim_id": "C-1", "문장": "수출 비중은 9.63%다 [S2] M3.", "근거": [("M3", "9.63", "%")]}
+    assert e.check_claims([claim], metrics, p.all_rows(bundle))["판정"].tolist() == [e.PASS]
+
+    domestic = sales_bundle([r for r in NONGSHIM_SALES if r[1] != "수출"])
+    blank = p.export_share_metrics(domestic.segments, "004370", [2025], 2).iloc[0]
+    assert blank["값"] is None and blank["상태"] == c.REVIEW
+    assert blank["이유"] == "II-4 매출실적 표 총계 줄에 수출 칸이 없음 (내수·수출 구분이 없는 표)"
