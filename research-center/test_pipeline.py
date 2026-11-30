@@ -45,6 +45,25 @@ def fake_bundle(stock_code, year, n_years, api_key):
     return p.Bundle("004370", "농심", 2025, records, metrics, sources)
 
 
+# Nongshim's 2025 II-4 sales table in 백만원 (rows of 품목, 종류, 2025 value, 2024 value), cut to what the tests need.
+NONGSHIM_SALES = [("라면", "수출", 228005, 246740), ("라면", "합계", 2990975, 2814049),
+                  ("기타", "합계", 603647, 631046), ("매출에누리등", "소계", -567779, -499163),
+                  ("매출총계", "수출", 338379, 344179), ("매출총계", "합계", 3514316, 3438731)]
+
+
+def sales_bundle(sales):
+    """fake_bundle's financials plus II-4 sales rows, tagged together as build_bundle does."""
+    api = fake_bundle("004370", 2025, 2, "key").records.drop(columns=["rid", "source_id"])
+    rows = pd.DataFrame([{"항목": f"품목 매출({name}, {kind})", "값": v, "기준일": f"{y}-12-31"}
+                         for name, kind, *values in sales for y, v in zip((2025, 2024), values)])
+    segments = c.finalize(rows, level=1, source=p.DOC_SOURCE_BUSINESS, source_url=URL, reliability="중", basis="연결",
+                          unit="백만원", disclosed="20260311", stock_code="004370", stock_name="농심")
+    sources, tagged = e.build_sources(e.with_ids(pd.concat([api, segments], ignore_index=True)))
+    records, segments = tagged.iloc[:len(api)], tagged.iloc[len(api):].reset_index(drop=True)
+    metrics = e.compute_metrics(records, e.METRIC_SPECS[:1], "004370", "2025-12-31")
+    return p.Bundle("004370", "농심", 2025, records, metrics, sources, segments)
+
+
 def fake_gemini(prompt, api_key, model, fallback_model, stubborn=False, company_numbers=False):
     """Industry first uses a page title as its key (code re-asks it once), then writes a wrong growth rate
     (the number check FIXes it and only industry is re-asked). stubborn: valuation never uses the right key."""
@@ -328,3 +347,17 @@ def test_a_new_run_folder_reuses_the_last_runs_first_round_so_only_the_edited_pa
     second = p.run("004370", 2025, [prompts], second_dir, "key", "dart", quota_dirs=[runs])
     marks = {s[0]: s[1] for s in second.status}
     assert (marks["industry_r0"], marks["company_r0"], marks["valuation_r0"]) == ("✅", "♻", "♻")
+
+
+def test_the_chart_follows_the_largest_real_product_and_says_why_when_there_is_none():
+    import web_report as w
+    bundle = sales_bundle(NONGSHIM_SALES)
+    industry = w.report_data(bundle, {}, None)["industry"]
+    assert industry["series_label"] == "라면 매출 (II. 사업의 내용 품목 표 합계, 억원) [S2]"
+    assert industry["series"] == [{"period": "2024", "value": 28140.5}, {"period": "2025", "value": 29909.8}]
+    assert "주력 품목: 라면 (II-4 매출실적 표 합계 줄 중 2025년 매출이 가장 큰 품목" in p.bundle_text(bundle)
+
+    leftovers = sales_bundle([r for r in NONGSHIM_SALES if r[0] != "라면"])
+    assert w.report_data(leftovers, {}, None)["industry"]["series_label"] == w.NEED
+    assert p.main_product(leftovers) == ("", "II-4 매출실적 표에 2025년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)")
+    assert p.main_product(fake_bundle("004370", 2025, 2, "key"))[1] == "II-4 매출실적 표의 품목 줄이 묶음에 없음"

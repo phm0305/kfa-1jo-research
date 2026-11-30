@@ -15,7 +15,7 @@ from pathlib import Path
 from collect import is_blank
 from engine import FIX, PASS
 from market import PER_SHARE_ITEMS, current_price
-from pipeline import _eok, all_rows
+from pipeline import _eok, all_rows, business_products, main_product
 
 TEMPLATE = Path(__file__).resolve().parent / "web" / "template.html"
 NEED = "확인 필요"
@@ -24,9 +24,6 @@ SEVERITY = {"pass": 0, "hold": 1, "reject": 2}
 DATA_BLOCK = re.compile(r'(<script type="application/json" id="report-data">)(.*?)(</script>)', re.S)
 CITATION = re.compile(r"(?<![A-Za-z0-9])[ME]\d+(?!\d)|\d{6}\|[^|\]\n]+\|[^|\]\n]+\|\d{4}-\d{2}-\d{2}")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
-# shortcut: the industry chart line is fixed to Nongshim's main product (11/16 decision); other stocks show 확인 필요 until a rule is chosen.
-SERIES_ITEM = "품목 매출(라면, 합계)"
-SERIES_SOURCE = "DART 사업보고서 원문: II. 사업의 내용"
 LOWER_IS_BETTER = {"부채비율"}
 TRENDS = {"개선": "up", "악화": "down", "횡보": "flat"}
 INDUSTRY_HEADER = ("업종", "추세", "한 줄 제목")
@@ -125,12 +122,11 @@ def report_data(bundle, pages, checked):
         rows.append({"item": f"{name} ({ids})", "prev": prev, "curr": curr, "kind": "ratio",
                      **({"lower_is_better": True} if name in LOWER_IS_BETTER else {})})
 
-    segments = bundle.segments
-    line = (segments[(segments["항목"] == SERIES_ITEM) & (segments["출처"] == SERIES_SOURCE)].sort_values("기준일")
-            if not segments.empty else segments)
+    product, products = main_product(bundle)[0], business_products(bundle.segments)
+    line = products[(products["품목"] == product) & (products["종류"] == "합계")].sort_values("기준일")
     series = [{"period": r["기준일"][:4], "value": _eok_number(r)} for _, r in line.iterrows()]
-    series_label = (f"{SERIES_ITEM.removeprefix('품목 매출(').split(',')[0]} 매출 (II. 사업의 내용 품목 표 합계, 억원) "
-                    f"[{line['source_id'].iloc[0]}]" if len(line) else NEED)
+    series_label = (f"{product} 매출 (II. 사업의 내용 품목 표 합계, 억원) [{line['source_id'].iloc[0]}]"
+                    if product and len(line) else NEED)
 
     body = lambda page: {s: t for s, t in pages.get(page, {}).items() if not (page == PANEL_PAGES["industry"] and s in INDUSTRY_HEADER)}
     notes = lambda page: [{"text": p, "source": None} for p in _paragraphs(_text(body(page)))] or [{"text": NEED, "source": None}]

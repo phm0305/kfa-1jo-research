@@ -23,7 +23,7 @@ import yaml
 
 import dummy
 from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, is_blank, now_kst
-from dart_doc import COMPANY_SOURCE, excerpts, fetch_document, industry_code, load_document, report_rcept_no, segment_sales
+from dart_doc import COMPANY_SOURCE, DOC_SOURCE_BUSINESS, excerpts, fetch_document, industry_code, load_document, report_rcept_no, segment_sales
 from excerpt_check import excerpt_check
 from engine import (FIX, METRIC_SPECS, UNITS, ask_claims, build_sources, check_claims, claims_prompt,
                     compute_metrics, load_claims, render_check, with_ids)
@@ -194,6 +194,38 @@ def append_source(sources, collect):
             tagged.assign(source_id=sid), "")
 
 
+NOT_A_PRODUCT = ("합계", "총계", "소계", "에누리", "기타")
+
+
+def business_products(segments):
+    """The II-4 sales rows, with 품목 and 종류 split out of 항목 "품목 매출(품목, 종류)"."""
+    rows = segments if segments.empty else segments[segments["출처"] == DOC_SOURCE_BUSINESS]
+    if rows.empty:
+        return pd.DataFrame(columns=["항목", "기준일", "값", "source_id", "품목", "종류"])
+    parts = rows["항목"].str.extract(r"^품목 매출\((.+), ([^,]+)\)$")
+    return rows.assign(품목=parts[0], 종류=parts[1])
+
+
+def main_product(bundle):
+    """(name, "") of the II-4 product whose 합계 is largest in the report year, or ("", why there is none).
+    Names containing a word of NOT_A_PRODUCT are totals, discounts or leftovers, not products."""
+    rows = business_products(bundle.segments)
+    if rows.empty:
+        return "", "II-4 매출실적 표의 품목 줄이 묶음에 없음"
+    real = rows[(rows["종류"] == "합계") & (rows["기준일"] == f"{bundle.year}-12-31")
+                & ~rows["품목"].fillna("").str.contains("|".join(NOT_A_PRODUCT)) & ~rows["값"].map(is_blank)]
+    if real.empty:
+        return "", f"II-4 매출실적 표에 {bundle.year}년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)"
+    return real.loc[real["값"].astype(float).idxmax(), "품목"], ""
+
+
+def main_product_line(bundle):
+    name, why = main_product(bundle)
+    if not name:
+        return f"주력 품목: 없음 ({why})"
+    return f"주력 품목: {name} (II-4 매출실적 표 합계 줄 중 {bundle.year}년 매출이 가장 큰 품목, 코드가 고름)"
+
+
 def all_rows(bundle):
     """Every shared-table row a claim may cite: financials, segments, prices, shares, a member's dummy rows."""
     return pd.concat([t for t in (bundle.records, bundle.segments, bundle.prices, bundle.shares, bundle.dummy)
@@ -296,6 +328,7 @@ def bundle_text(bundle, scope=None, with_price=True):
         if scope is None or scope.metrics else left_out,
         "## 사업부문별 매출",
         segments if with_segments else left_out,
+        *([main_product_line(bundle)] if with_segments else []),
         *([f"자동 점검:\n{checks}"] if with_segments else []),
         "## 사업 설명 발췌",
         excerpt_text or ("(없음)" if scope is None or scope.sections else left_out),
@@ -659,6 +692,7 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
         caller.status.append(("데이터 묶음", "✅", f"재무 {len(bundle.records)}줄, 사업부문 {len(bundle.segments)}줄, "
                                                   f"발췌 {len(bundle.excerpts)}개, 지표 {len(bundle.metrics)}개, "
                                                   f"업종코드 {bundle.industry_code or '없음'} (기업개황 {now_kst()[:10]} 조회)"))
+        caller.status.append(("주력 품목", "✅" if main_product(bundle)[0] else "⚠", main_product_line(bundle)))
         caller.status.append(("주가", "⚠" if bundle.prices.empty or bundle.price_stale else "✅",
                               price_line(bundle) + (f". 괴리율: 검증 실패 ({bundle.price_stale})" if bundle.price_stale else "")))
         caller.status.append(("주식수", "⚠" if bundle.shares.empty else "✅", shares_line(bundle)))
