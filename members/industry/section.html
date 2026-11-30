@@ -13,7 +13,7 @@
     <div id="my-gist"></div>
   </div>
 
-  <div id="my-sections" style="display:flex;flex-direction:column;gap:18px;margin-top:16px"></div>
+  <div id="my-sections" style="display:flex;flex-direction:column;gap:14px;margin-top:4px"></div>
 
   <script>
     const $ = (id) => root.querySelector("#" + id);
@@ -26,31 +26,60 @@
     const tr = $("my-trend");
     tr.textContent = ind.trend === "up" ? "개선 ▲" : ind.trend === "down" ? "악화 ▼" : ind.trend === "flat" ? "횡보" : "확인 필요";
     tr.classList.add(ind.trend === "up" ? "up" : ind.trend === "down" ? "down" : "hold");
-    $("my-sector").textContent = data.meta.industry ? `업종: ${data.meta.industry}` : "";
+    // 추세는 산업 통계·동종사 자료가 엔진에 들어오기 전까지 회사 공시 숫자로 판단한 값이다
+    $("my-sector").textContent = [data.meta.industry && `업종: ${data.meta.industry}`, "추세: 회사 공시 기준"].filter(Boolean).join(" · ");
     $("my-headline").textContent = ind.headline;
 
     // ── 본문 나누기: 첫 줄 = 요점, "- " 줄 = 근거 ①②③④ ──
     const bodyText = pick("본문") || (ind.notes || []).map((n) => n.text).join("\n");
     const lines = bodyText.split("\n").map((s) => s.trim()).filter((s) => s && !s.startsWith("표 필요"));
     const gist = lines.filter((s) => !s.startsWith("- ")).join(" ");
-    const reasons = lines.filter((s) => s.startsWith("- ")).map((s) => s.slice(2));
-    $("my-gist").innerHTML = gist ? ui.card(gist, PLACE) : "";
+    // 근거 앞의 "근거 ① 산업 정의와 유형:" 머리말은 소제목과 겹치므로 뺀다
+    const reasons0 = lines.filter((s) => s.startsWith("- ")).map((s) => s.slice(2).replace(/^근거\s*[①②③④]\s*[^:：]*[:：]\s*/, ""));
+
+    // ── 중요한 부분 색 표시 ──
+    // 지시서가 AI에게 핵심 한 구절을 **…**로 감싸게 한다. 그 표시가 하나도 없는 예전 결과에서는
+    // 근거마다 마지막 쉼표 뒤의 결론 구절을 대신 표시한다(숫자는 바꾸지 않고 색만 입힘).
+    const MARKED = /\*\*[^*]+\*\*/.test(Object.values(page).join("\n") + bodyText);
+    const autoMark = (t) => {
+      if (MARKED || !t) return t;
+      // 근거 표시 [..] 밖의 마지막 쉼표를 찾는다
+      let depth = 0, cut = -1;
+      [...t].forEach((ch, i) => { if (ch === "[" || ch === "(") depth++; else if ((ch === "]" || ch === ")") && depth) depth--; else if (ch === "," && !depth) cut = i; });
+      if (cut < 0) return t;
+      // 쉼표 뒤 구절에서 끝의 근거 표시·마침표를 떼고, 중간에 근거 표시가 있으면 마지막 표시 뒤부터만 칠한다
+      const tail = t.slice(cut + 1);
+      const m = tail.match(/^([\s\S]*?)((?:\s*(?:\[[^\]]*\]|\(M\d+\)))*\s*[.。]?\s*)$/);
+      let body = m[1], start = cut + 1;
+      const lastCite = Math.max(body.lastIndexOf("]"), body.lastIndexOf(")"));
+      if (lastCite >= 0) { start += lastCite + 1; body = body.slice(lastCite + 1); }
+      const lead = body.match(/^\s*(?:으로|로|에서|에|은|는|이|가)?\s*/)[0];
+      start += lead.length; body = body.slice(lead.length);
+      if (body.trim().length < 4) return t;
+      return t.slice(0, start) + `**${body}**` + t.slice(start + body.length);
+    };
+    const reasons = reasons0.map(autoMark);
+    const hl = (html) => html.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:var(--accent);font-weight:600">$1</strong>');
+    const C = (t) => hl(ui.card(t, PLACE));      // ui.card(근거 표시 숨김·각주) + 색 표시
+    $("my-gist").innerHTML = gist ? C(gist) : "";
 
     // 소제목 글을 "- " 줄 목록으로, 각 줄은 " | "로 나눈 칸으로
-    const rowsOf = (name) => pick(name).split("\n").map((s) => s.trim())
+    // 본문에 새어 나온 rid 원문 "(rid: 004370|항목|연결|2025-12-31)"은 "|" 때문에 표 칸을 깨뜨리므로 먼저 지운다
+    const RID = /\s*\(?rid:\s*\d{6}\|.*?\|(?:연결|별도|해당 없음)\|\d{4}-\d{2}-\d{2}[^)]*\)?/g;
+    const rowsOf = (name) => pick(name).replace(RID, "").split("\n").map((s) => s.trim())
       .filter((s) => s.startsWith("- ")).map((s) => s.slice(2).split("|").map((c) => c.trim()));
     const keyLines = (name) => Object.fromEntries(pick(name).split("\n")
       .map((s) => s.replace(/^-\s*/, "").trim()).filter((s) => s.includes(":"))
       .map((s) => [s.slice(0, s.indexOf(":")).trim(), s.slice(s.indexOf(":") + 1).trim()]));
-    const strip = (s) => String(s || "").replace(/\s*\[[^\]]*\]/g, "").trim();   // 그림 글자에서 근거 표시 빼기
-    const card = (t) => (t ? `<ul class="notes"><li>${ui.card(t, PLACE)}</li></ul>` : "");
-    const caption = (n, t) => `<div style="margin:10px 0 4px;font-weight:600">[${n}] ${ui.esc(t)}</div>`;
+    const strip = (s) => String(s || "").replace(/\s*\[[^\]]*\]/g, "").replace(/\*\*/g, "").trim();   // 그림 글자에서 근거 표시·강조 표시 빼기
+    const card = (t) => (t ? `<ul class="notes small"><li style="padding:10px 12px">${C(t)}</li></ul>` : "");
+    const caption = (n, t) => `<div class="small" style="margin:10px 0 4px;font-weight:600">[${n}] ${ui.esc(t)}</div>`;
 
     // ── [그림 1] 밸류체인: 전방 → 대상 산업(회사 위치) → 후방 ──
     function valueChain() {
       const v = keyLines("밸류체인");
       if (!v["대상"]) return "";
-      const list = (s) => (s || "").split(",").map(strip).filter(Boolean).slice(0, 4);
+      const list = (s) => strip(s).split(",").map((t) => t.trim()).filter(Boolean).slice(0, 4);   // 근거 표시를 먼저 지우고 쉼표로 나눔
       const up = list(v["전방"]), down = list(v["후방"]);
       const W = 560, H = 190, cw = 144, gap = 55;
       // 상자 안 글자: 괄호 속 설명은 둘째 줄로, 상자 폭에 맞춰 글자 크기를 줄인다
@@ -80,23 +109,23 @@
       [10 + cw + 8, mid + cw + 8].forEach((x) =>
         g += `<path d="M${x} 103 h${gap - 18} m-7 -6 l7 6 l-7 6" style="fill:none;stroke:var(--muted);stroke-width:2"/>`);
       return caption("그림 1", `밸류체인 — ${data.meta.name}${v["위치"] ? "은 " + strip(v["위치"]) + "에 위치" : ""}`) +
-             `<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-width:700px;margin:0 auto" role="img" aria-label="밸류체인">${g}</svg>` +
-             (v["가격 결정"] ? `<div class="tile" style="margin-top:6px"><div class="k">가격 결정력</div>${ui.card(v["가격 결정"], PLACE)}</div>` : "");
+             `<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-width:560px" role="img" aria-label="밸류체인">${g}</svg>` +
+             (v["가격 결정"] ? `<div class="tile small" style="margin-top:6px;padding:10px 12px"><div class="k">가격 결정력</div>${C(v["가격 결정"])}</div>` : "");
     }
 
     // ── 산업 설명(처음 읽는 사람용) + 범위(포함·제외) ──
     function intro() {
       const v = keyLines("산업 설명");
       if (!v["설명"] && !v["범위"]) return "";
-      return (v["설명"] ? `<div class="tile"><div class="k">이 산업은</div>${ui.card(v["설명"], PLACE)}</div>` : "") +
-             (v["범위"] ? `<div class="small muted" style="margin:6px 0 10px">분석 범위 · ${ui.card(v["범위"], PLACE)}</div>` : "");
+      return (v["설명"] ? `<div class="tile small" style="padding:10px 12px"><div class="k">이 산업은</div>${C(v["설명"])}</div>` : "") +
+             (v["범위"] ? `<div class="small muted" style="margin:6px 0 10px">분석 범위 · ${C(v["범위"])}</div>` : "");
     }
 
     // ── [차트 1] 주 지표 추이 (막대). 지금 엔진이 주는 주 지표 = industry.series ──
     function chart1() {
       const s = (ind.series || []).filter((p) => p.value !== null && p.value !== undefined);
       if (!s.length) return "";
-      const W = 560, H = 220, L = 56, R = 16, T = 22, B = 30;
+      const W = 560, H = 170, L = 56, R = 16, T = 20, B = 26;
       const hi0 = Math.max(...s.map((p) => p.value));
       const raw = hi0 / 4, mag = 10 ** Math.floor(Math.log10(raw));
       const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= raw);
@@ -118,7 +147,7 @@
       g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--muted)"/>`;
       const title = strip(pick("차트 제목")) || strip(ind.series_label);
       return caption("차트 1", title) +
-             `<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-width:700px;margin:0 auto" role="img" aria-label="주 지표 추이">${g}</svg>` +
+             `<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-width:560px" role="img" aria-label="주 지표 추이">${g}</svg>` +
              `<div class="small muted">${ui.card(ind.series_label || "", PLACE)}</div>`;
     }
 
@@ -128,13 +157,13 @@
       if (!rows.length) return "";
       const td = (c, j) => {
         if (j === opts.dirCol)
-          return `<td style="text-align:center;font-weight:600;color:${/^[+＋]/.test(c) ? "var(--up)" : "var(--down)"}">${ui.esc(c)}</td>`;
-        const body = /\[|M\d/.test(c) ? ui.card(c, PLACE) : ui.esc(strip(c));
-        return `<td style="text-align:left">${body}</td>`;
+          return `<td style="text-align:center;vertical-align:top;padding:7px 6px;font-weight:600;color:${/^[+＋]/.test(c) ? "var(--up)" : "var(--down)"}">${ui.esc(c)}</td>`;
+        const body = /\[|M\d|\*\*/.test(c) ? C(c) : ui.esc(strip(c));
+        return `<td style="text-align:left;white-space:normal;word-break:keep-all;vertical-align:top;padding:7px 10px">${body}</td>`;
       };
-      const th = (h, j) => `<th style="text-align:left${opts.tone && opts.tone[j] ? `;color:var(--${opts.tone[j]})` : ""}">${ui.esc(h)}</th>`;
+      const th = (h, j) => `<th style="text-align:left;padding:7px 10px;white-space:${j === opts.dirCol ? "nowrap" : "normal"}${opts.tone && opts.tone[j] ? `;color:var(--${opts.tone[j]})` : ""}">${ui.esc(h)}</th>`;
       return caption(n, title) +
-        `<div class="table-wrap"><table><thead><tr>${head.map(th).join("")}</tr></thead>` +
+        `<div class="table-wrap small"><table><thead><tr>${head.map(th).join("")}</tr></thead>` +
         `<tbody>${rows.map((r) => `<tr>${r.map(td).join("")}</tr>`).join("")}</tbody></table></div>`;
     }
 
@@ -150,6 +179,6 @@
       ["(g) 앞으로 볼 지표", table("표 4", "이 값이 바뀌면 판단이 바뀐다", ["지표", "지금 값", "바뀌면"], rowsOf("볼 지표"))],
     ];
     $("my-sections").innerHTML = sections.filter(([, html]) => html)
-      .map(([t, html]) => `<div><h3 style="margin:0 0 8px">${ui.esc(t)}</h3>${html}</div>`).join("");
+      .map(([t, html]) => `<div><h3 style="margin:0 0 6px;font-size:14px">${ui.esc(t)}</h3>${html}</div>`).join("");
   </script>
 </div>
