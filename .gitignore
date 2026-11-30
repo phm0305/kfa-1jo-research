@@ -1,5 +1,6 @@
 .env
-data/
+data/*
+!data/ksic/
 __pycache__/
 .ipynb_checkpoints/
 members/*/runs/*/*

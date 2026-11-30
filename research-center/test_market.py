@@ -275,6 +275,8 @@ def test_part_questions_stay_the_same_when_only_the_run_date_changes(monkeypatch
         monkeypatch.setattr(p, "now_kst", lambda: when.strftime("%Y-%m-%d %H:%M"))
         bundle = p.build_bundle("004370", 2025, 2, "key")
         assert bundle.price_stale and bundle.industry_code == "10790"
+        assert bundle.sources["출처"].iloc[-1] == p.KSIC_SOURCE
+        assert (bundle.industry_name, bundle.industry_name_problem) == ("", "분류표에 없음")
         return {n: p.part_question(n, specs[n], bundle) for n in p.PART_NAMES}
 
     first, second = questions_on(20), questions_on(21)

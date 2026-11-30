@@ -35,7 +35,8 @@ py run.py --member industry --stock 004370 --year 2025
 py run.py --member industry --stock 004370 --year 2025 --with company
 ```
 
-- `industry` 자리에 내 파트 이름을 써요. 두 번째 줄은 company 조원의 지시서를 끼워서 돌려 보는 예예요.
+- `industry` 자리에 내 파트 이름을 써요. 두 번째 줄은 company 조원의 지시서(와 화면 조각 `section.html`)를 끼워서 돌려 보는 예예요.
+- `py run.py --member industry --render-only`는 내 직전 결과를 지금 화면 조각으로 다시 그려 같은 폴더에 `preview.html`로 써요. `report.html`은 그대로 두고, Gemini와 DART를 한 번도 부르지 않고, 숫자도 그 실행 그대로예요. 화면 조각을 고칠 때 써요.
 - `python` 대신 `py`를 써요. `python`을 쳤을 때 Microsoft Store가 열리거나 아무 일도 안 일어나면, 그건 Windows의 가짜 `python`이에요. `py`로 실행하면 돼요.
 - 결과는 `members/<내 파트>/runs/<종목코드>_<연도>_<월일_시분>/`에 생겨요. 실행 결과 맨 위 "지시서" 줄에서 지시서 6개가 각각 어느 파일에서 읽혔는지 보여요. 내 파트가 `members/<내 파트>/prompts/...`로 나오면 내 지시서가 쓰인 거예요.
 
@@ -55,7 +56,17 @@ Colab: `notebooks/research_center.ipynb`를 Colab에서 열고 첫 칸의 `MEMBE
 
 ## 6. 지시서 쓰는 규칙
 
-- 맨 위 `---` 두 줄 사이의 머리말에는 `파트`, `리포트 칸`, `데이터` 세 가지만 써요.
+- 맨 위 `---` 두 줄 사이의 머리말에는 `파트`, `리포트 칸`, `데이터`, `소제목` 네 가지만 써요.
+- `소제목`은 없어도 돼요. 없으면 `research-center/layout.py`의 기본 소제목을 써요. 바꾸고 싶으면 리포트 칸에 적은 쪽마다 목록을 적어요. AI가 답할 JSON 키, 형식 검사, `report.md` 순서, 검증 기록지가 모두 이 목록을 따라요.
+
+  ```
+  리포트 칸: 1쪽, 5쪽
+  소제목:
+    5쪽: [C-1, C-2, C-3, C-4]
+  ```
+
+- 5쪽은 목록의 앞에서부터 쓴 만큼만 써도 돼요(C-1, C-2만 쓰면 통과). 중간을 건너뛰면(C-1, C-3) 형식 오류로 한 번 다시 물어요. 화면의 투자포인트 번호와 검증 기록지 번호가 어긋나지 않게 하려는 규칙이에요. 비어 있거나 "해당 없음"으로 시작하는 칸은 화면에 나오지 않아요.
+- `report.html`에서 내 파트 패널의 화면을 바꾸고 싶으면 [docs/section-guide.md](docs/section-guide.md)를 읽어요. `members/<내 파트>/section.html` 하나로 바꿔요.
 - 본문에서 쓸 수 있는 빈칸은 `{종목명}`, `{종목코드}`, `{연도}` 세 개뿐이에요.
 
 ## 7. Gemini 무료 한도

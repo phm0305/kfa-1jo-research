@@ -23,11 +23,12 @@ import yaml
 
 import dummy
 from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, is_blank, now_kst
-from dart_doc import COMPANY_SOURCE, excerpts, fetch_document, industry_code, load_document, report_rcept_no, segment_sales
+from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, excerpts,
+                      fetch_document, industry_code, industry_name, load_document, report_rcept_no, segment_sales)
 from excerpt_check import excerpt_check
-from engine import (FIX, METRIC_SPECS, UNITS, ask_claims, build_sources, check_claims, claims_prompt,
+from engine import (FIX, METRIC_COLUMNS, METRIC_SPECS, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
                     compute_metrics, load_claims, render_check, with_ids)
-from layout import PAGES
+from layout import PAGES, PREFIX_PAGES
 from market import (PER_SHARE_ITEMS, PRICE_METRICS, VALUATION_NAMES, current_price, owner_records, price_problem, price_records, share_records,
                     valuation_metrics)
 
@@ -49,7 +50,7 @@ PRICE_PARTS = ("valuation",)
 # The overview is fetched as it is now, so its range is the query itself; a date here would change every question daily.
 QUERIED = "조회 시점"
 PROMPT_NAMES = (*PART_NAMES, "center", "qa", "cross_exam")
-PROMPT_KEYS = {"파트", "리포트 칸", "데이터"}
+PROMPT_KEYS = {"파트", "리포트 칸", "데이터", "소제목"}
 DATA_KEYS = {"재무", "지표", "사업부문", "사업 설명"}
 BLANKS = ("종목명", "종목코드", "연도")
 WRITING_RULES = """규칙
@@ -98,6 +99,8 @@ class Bundle:
     segment_problems: tuple = ()
     industry_code: str = ""
     industry_problem: str = ""
+    industry_name: str = ""
+    industry_name_problem: str = ""
     prices: pd.DataFrame = field(default_factory=pd.DataFrame)
     price_error: str = ""
     price_stale: str = ""
@@ -121,6 +124,7 @@ class PromptSpec:
     pages: tuple
     scope: Scope | None
     body: str
+    subs: dict = field(default_factory=dict)  # {page: subheadings}: the prompt's 소제목, else layout.PAGES
 
 
 @dataclass(frozen=True)
@@ -172,10 +176,17 @@ def build_bundle(stock_code, year, n_years, api_key):
         owners, owner_error = pd.DataFrame(), str(err)
     # Appended after the engine's rows and metrics, so every existing rid and M# keeps its number.
     records = pd.concat([records, owners], ignore_index=True)
+    name_found, name_problem = industry_name(code) if code else ("", "")
+    if code and not name_problem.startswith(NO_TABLE):
+        # Appended last, so every existing S# keeps its number.
+        sources = pd.concat([sources, pd.DataFrame([{
+            "source_id": f"S{len(sources) + 1}", "출처": KSIC_SOURCE, "출처 URL": KSIC_URL, "줄 수": 1,
+            "수집 방법": "3 파일 다운로드", "신뢰도": "상", "기준일 범위": KSIC_AS_OF}])], ignore_index=True)
     metrics = pd.concat([metrics, valuation_metrics(records, prices, shares, stale, year, len(metrics) + 1, owner_error)],
                         ignore_index=True)
+    metrics = pd.concat([metrics, export_share_metrics(segments, stock_code, years, len(metrics) + 1)], ignore_index=True)
     return Bundle(stock_code, name, year, records, metrics, sources, segments, tuple(found), tuple(problems),
-                  code, code_problem, prices, price_error, stale, shares, shares_error)
+                  code, code_problem, name_found, name_problem, prices, price_error, stale, shares, shares_error)
 
 
 def append_source(sources, collect):
@@ -191,6 +202,65 @@ def append_source(sources, collect):
     sid = f"S{len(sources) + 1}"
     return (pd.concat([sources, new.assign(source_id=sid)], ignore_index=True),
             tagged.assign(source_id=sid), "")
+
+
+EXPORT_SHARE = "수출 비중"
+EXPORT_FORMULA = "II-4 매출실적 표 총계 줄의 수출 ÷ 합계 × 100"
+NOT_A_PRODUCT = ("합계", "총계", "소계", "에누리", "기타")
+
+
+def business_products(segments):
+    """The II-4 sales rows, with 품목 and 종류 split out of 항목 "품목 매출(품목, 종류)"."""
+    rows = segments if segments.empty else segments[segments["출처"] == DOC_SOURCE_BUSINESS]
+    if rows.empty:
+        return pd.DataFrame(columns=["항목", "기준일", "값", "source_id", "품목", "종류"])
+    parts = rows["항목"].str.extract(r"^품목 매출\((.+), ([^,]+)\)$")
+    return rows.assign(품목=parts[0], 종류=parts[1])
+
+
+def main_product(bundle):
+    """(name, "") of the II-4 product whose 합계 is largest in the report year, or ("", why there is none).
+    Names containing a word of NOT_A_PRODUCT are totals, discounts or leftovers, not products."""
+    rows = business_products(bundle.segments)
+    if rows.empty:
+        return "", "II-4 매출실적 표의 품목 줄이 묶음에 없음"
+    real = rows[(rows["종류"] == "합계") & (rows["기준일"] == f"{bundle.year}-12-31")
+                & ~rows["품목"].fillna("").str.contains("|".join(NOT_A_PRODUCT)) & ~rows["값"].map(is_blank)]
+    if real.empty:
+        return "", f"II-4 매출실적 표에 {bundle.year}년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)"
+    return real.loc[real["값"].astype(float).idxmax(), "품목"], ""
+
+
+def export_share_metrics(segments, stock_code, years, first_number):
+    """수출 비중 per year, numbered from first_number: the II-4 총계 row's 수출 ÷ its 합계 × 100, computed by the
+    engine so its rules for missing, flagged and non-positive inputs hold. The 총계 row is the one dart_doc checks
+    the table against: the product whose name contains 총계."""
+    rows = business_products(segments)
+    names = rows.loc[rows["품목"].fillna("").str.contains("총계"), "품목"].drop_duplicates().tolist()
+    reason = ("II-4 매출실적 표의 품목 줄이 묶음에 없음" if rows.empty else
+              f"II-4 매출실적 표의 총계 줄을 하나로 못 고름: {names}" if len(names) != 1 else
+              "II-4 매출실적 표 총계 줄에 수출 칸이 없음 (내수·수출 구분이 없는 표)"
+              if not ((rows["품목"] == names[0]) & (rows["종류"] == "수출")).any() else "")
+    out = []
+    for y in years:
+        if reason:
+            out.append(pd.DataFrame([{"지표": EXPORT_SHARE, "값": None, "단위": "%", "계산식": EXPORT_FORMULA, "입력 rid": [],
+                                      "source_id": [], "기준일": f"{y}-12-31", "상태": REVIEW, "이유": reason}],
+                                    columns=METRIC_COLUMNS))
+            continue
+        export, total = f"품목 매출({names[0]}, 수출)", f"품목 매출({names[0]}, 합계)"
+        spec = MetricSpec(EXPORT_SHARE, "%", f"{export} ÷ {total} × 100", "ratio", (export, total))
+        out.append(compute_metrics(rows, [spec], stock_code, f"{y}-12-31"))
+    metrics = pd.concat(out, ignore_index=True)
+    metrics["metric_id"] = [f"M{n}" for n in range(first_number, first_number + len(metrics))]
+    return metrics
+
+
+def main_product_line(bundle):
+    name, why = main_product(bundle)
+    if not name:
+        return f"주력 품목: 없음 ({why})"
+    return f"주력 품목: {name} (II-4 매출실적 표 합계 줄 중 {bundle.year}년 매출이 가장 큰 품목, 코드가 고름)"
 
 
 def all_rows(bundle):
@@ -233,6 +303,22 @@ def _market_rows(table):
 
 def _company_source(bundle):
     return bundle.sources.loc[bundle.sources["출처"] == COMPANY_SOURCE, "source_id"].iloc[0]
+
+
+def ksic_source(bundle):
+    found = bundle.sources.loc[bundle.sources["출처"] == KSIC_SOURCE, "source_id"]
+    return found.iloc[0] if len(found) else ""
+
+
+def _company_text(bundle):
+    if not bundle.industry_code:
+        return f"(업종코드 없음{': ' + bundle.industry_problem if bundle.industry_problem else ''})"
+    row = pd.DataFrame([{"항목": "업종코드(KSIC)", "값": bundle.industry_code, "source_id": _company_source(bundle),
+                         "업종명": bundle.industry_name, "업종명 source_id": ksic_source(bundle),
+                         "비고": bundle.industry_name_problem}])
+    note = (f"(업종명은 한국표준산업분류 {KSIC_REVISION}차에서 코드 자릿수에 맞는 단계로 찾은 이름)" if bundle.industry_name
+            else f"(업종명 없음: {bundle.industry_name_problem})")
+    return f"{_csv(row)}\n{note}"
 
 
 def _csv(table):
@@ -281,8 +367,7 @@ def bundle_text(bundle, scope=None, with_price=True):
     parts = [
         f"# 데이터 묶음: {bundle.stock_name}({bundle.stock_code}) {bundle.year} 사업보고서 기준",
         "## 회사 정보",
-        (f"항목,값,source_id\n업종코드(KSIC),{bundle.industry_code},{_company_source(bundle)}\n(업종명은 DART가 주지 않아 코드만)"
-         if bundle.industry_code else f"(업종코드 없음{': ' + bundle.industry_problem if bundle.industry_problem else ''})"),
+        _company_text(bundle),
         *(["## 주가와 주식수 (종가는 원, 주식수는 주. EPS·BPS·시가총액·PER·PBR은 지표 표에 있음)", price_line(bundle),
            *([_market_rows(bundle.prices)] if not bundle.prices.empty else [])]
           if with_price else ["## 주식수 (주. EPS·BPS는 지표 표에 있음)"]),
@@ -295,6 +380,7 @@ def bundle_text(bundle, scope=None, with_price=True):
         if scope is None or scope.metrics else left_out,
         "## 사업부문별 매출",
         segments if with_segments else left_out,
+        *([main_product_line(bundle)] if with_segments else []),
         *([f"자동 점검:\n{checks}"] if with_segments else []),
         "## 사업 설명 발췌",
         excerpt_text or ("(없음)" if scope is None or scope.sections else left_out),
@@ -306,7 +392,7 @@ def bundle_text(bundle, scope=None, with_price=True):
 
 def part_question(name, spec, bundle):
     """A part's first-round question: its prompt body, the fixed rules, its slots and its data block."""
-    return (f"{_fill(spec.body, bundle)}\n\n{WRITING_RULES}{PART_RULES.get(name, '')}\n\n[쓸 칸]\n{_slots(spec.pages)}\n\n"
+    return (f"{_fill(spec.body, bundle)}\n\n{WRITING_RULES}{PART_RULES.get(name, '')}\n\n[쓸 칸]\n{_slots(spec)}\n\n"
             f"{bundle_text(bundle, spec.scope, name in PRICE_PARTS)}")
 
 
@@ -358,7 +444,26 @@ def load_prompt(path):
     if set(pages) - set(PAGES):
         _stop(name, f"리포트 칸은 {list(PAGES)}쪽 중에서만 돼요. 지금: {head.get('리포트 칸')}")
     scope = _scope(name, head["데이터"]) if "데이터" in head else None
-    return PromptSpec(name, head["파트"], pages, scope, body)
+    return PromptSpec(name, head["파트"], pages, scope, body, _subheadings(name, head.get("소제목"), pages))
+
+
+def _subheadings(name, given, pages):
+    subs = {p: PAGES[p][1] for p in pages}
+    if given is None:
+        return subs
+    if not isinstance(given, dict):
+        _stop(name, f"소제목은 {{5쪽: [C-1, C-2]}}처럼 쪽마다 적어요. 지금: {given}")
+    for key, names in given.items():
+        page = re.fullmatch(r"(\d+)\s*쪽?", str(key).strip())
+        if not page or int(page[1]) not in pages:
+            _stop(name, f"소제목은 리포트 칸에 적은 쪽({', '.join(f'{p}쪽' for p in pages)})에만 쓸 수 있어요. 지금: {key}")
+        if not isinstance(names, list) or not names or any(is_blank(n) or not str(n).strip() for n in names):
+            _stop(name, f"소제목 {key}에는 [본문, 전망]처럼 이름을 하나 이상 적어요. 지금: {names}")
+        subs[int(page[1])] = tuple(str(n).strip() for n in names)
+    every = [s for names in subs.values() for s in names]
+    if len(set(every)) != len(every):
+        _stop(name, f"소제목 이름이 겹쳐요. 한 지시서 안에서는 쪽이 달라도 이름이 모두 달라야 해요. 지금: {every}")
+    return subs
 
 
 def _fill(body, bundle):
@@ -367,10 +472,28 @@ def _fill(body, bundle):
     return body
 
 
-def _slots(pages):
+def _key_list(spec):
+    """The JSON keys a writer must use, as the question and the verification record show them."""
+    keys = ", ".join(f'"{s}"' for subs in spec.subs.values() for s in subs)
+    prefix = [f"{p}쪽" for p in spec.subs if p in PREFIX_PAGES]
+    if prefix:
+        keys += f" ({', '.join(prefix)}은 첫 소제목부터 앞에서부터 순서대로 쓸 만큼만 써. 중간을 건너뛰지 마)"
+    return keys
+
+
+def _slots(spec):
     """Pages to fill plus the exact JSON keys; the 11/16 run used page titles as keys when both shared one line."""
-    keys = ", ".join(f'"{s}"' for p in pages for s in PAGES[p][1])
-    return "\n".join(f"- {p}쪽 {PAGES[p][0]}" for p in pages) + f"\nJSON 키(소제목)는 이것만 글자 그대로: {keys}"
+    return "\n".join(f"- {p}쪽 {PAGES[p][0]}" for p in spec.pages) + f"\nJSON 키(소제목)는 이것만 글자 그대로: {_key_list(spec)}"
+
+
+def _keys_ok(spec, keys):
+    """Every subheading of each page, except a prefix page: its first k subheadings for some k >= 1."""
+    keys = set(keys)
+    for page, subs in spec.subs.items():
+        need = subs[:max(1, sum(s in keys for s in subs))] if page in PREFIX_PAGES else subs
+        if set(need) - keys:
+            return False
+    return keys <= {s for subs in spec.subs.values() for s in subs}
 
 
 def _read_json(path):
@@ -432,16 +555,15 @@ class _Caller:
 def _write(caller, spec, rnd, prompt, bad):
     """Ask a writer and check its JSON keys against the layout in code, so the quality check never spends
     a call on format. One retry on a separate file (keeps the first answer reusable); still wrong -> bad."""
-    expected = [s for p in spec.pages for s in PAGES[p][1]]
     sections = _sections(caller.ask(spec.name, rnd, prompt))
-    if set(sections) != set(expected):
+    if not _keys_ok(spec, sections):
         retry = (f"{prompt}\n\n[형식 오류]\n앞 답의 JSON 키가 {list(sections)}였어. "
-                 f"키는 {expected}만 글자 그대로 써. 내용은 그대로 둬도 돼.")
+                 f"키는 {_key_list(spec)}만 글자 그대로 써. 내용은 그대로 둬도 돼.")
         sections = _sections(caller.ask(f"{spec.name}_fmt", rnd, retry))
-    if set(sections) == set(expected):
-        bad.discard(spec.name)
+    if _keys_ok(spec, sections):
+        bad.pop(spec.name, None)
     else:
-        bad.add(spec.name)
+        bad[spec.name] = _key_list(spec)
     return sections
 
 
@@ -555,6 +677,21 @@ def find_prompts(prompts_dirs):
                     Path(prompts_dirs[-1]) / f"{n}.md") for n in PROMPT_NAMES}
 
 
+def find_fragments(prompts_dirs):
+    """{part: section.html} from the member folders whose prompts this run reads (the runner's and borrowed ones),
+    so a panel is redrawn under the same rule that picks a prompt; any other part keeps the default panel."""
+    found = {}
+    for d in prompts_dirs:
+        folder = Path(d).parent
+        if folder.parent.name == "members" and folder.name in (*PART_NAMES, "center") and (folder / "section.html").exists():
+            found.setdefault(folder.name, folder / "section.html")
+    return found
+
+
+def fragment_line(fragments):
+    return ", ".join(f"{n}: {fragments[n].as_posix() if n in fragments else '기본'}" for n in (*PART_NAMES, "center"))
+
+
 def new_run_dir(runs_root, stock_code, year, now):
     """A fresh folder runs_root/<stock>_<year>_<MMDD_HHMM>, seeded with the first-round (r0) answers and records of
     the most recent earlier folder for the same stock and year, so an unchanged question is not asked again.
@@ -582,12 +719,14 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
     run_dir = Path(run_dir)
     bundle = None
     caller = _Caller(run_dir, api_key)
-    state = {"qa": [], "cross": None, "checked": None, "owners": {}, "answers": {}, "bad_format": set(), "missed": {},
+    state = {"qa": [], "cross": None, "checked": None, "owners": {}, "answers": {}, "bad_format": {}, "missed": {},
              "excerpts": {}, "excerpt_sources": set()}
     stage = "지시서 읽기"
     try:
         paths = find_prompts(prompts_dirs)
         caller.status.append(("지시서", "ℹ", ", ".join(f"{n}: {path.as_posix()}" for n, path in paths.items())))
+        fragments = find_fragments(prompts_dirs)
+        caller.status.append(("화면 조각", "ℹ", fragment_line(fragments)))
         specs = {n: load_prompt(path) for n, path in paths.items()}
         stage = "호출 예산"
         _check_budget(quota_dirs, max_qa_rounds)
@@ -604,7 +743,9 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
         state["excerpt_sources"] = {e["source_id"] for e in bundle.excerpts if e["source_id"]}
         caller.status.append(("데이터 묶음", "✅", f"재무 {len(bundle.records)}줄, 사업부문 {len(bundle.segments)}줄, "
                                                   f"발췌 {len(bundle.excerpts)}개, 지표 {len(bundle.metrics)}개, "
-                                                  f"업종코드 {bundle.industry_code or '없음'} (기업개황 {now_kst()[:10]} 조회)"))
+                                                  f"업종코드 {bundle.industry_code or '없음'} (기업개황 {now_kst()[:10]} 조회), "
+                                                  f"업종명 {bundle.industry_name or '없음: ' + (bundle.industry_name_problem or '업종코드 없음')}"))
+        caller.status.append(("주력 품목", "✅" if main_product(bundle)[0] else "⚠", main_product_line(bundle)))
         caller.status.append(("주가", "⚠" if bundle.prices.empty or bundle.price_stale else "✅",
                               price_line(bundle) + (f". 괴리율: 검증 실패 ({bundle.price_stale})" if bundle.price_stale else "")))
         caller.status.append(("주식수", "⚠" if bundle.shares.empty else "✅", shares_line(bundle)))
@@ -624,7 +765,7 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
                 state["answers"][n] = _write(caller, specs[n], rnd, prompt, state["bad_format"])
             stage = f"센터장 (바퀴 {rnd})"
             parts_text = "\n\n".join(f"[파트 글: {specs[n].part}]\n{_plain(state['answers'][n])}" for n in PART_NAMES)
-            prompt = (f"{_fill(specs['center'].body, bundle)}\n\n{CENTER_RULES}\n\n[쓸 칸]\n{_slots(specs['center'].pages)}"
+            prompt = (f"{_fill(specs['center'].body, bundle)}\n\n{CENTER_RULES}\n\n[쓸 칸]\n{_slots(specs['center'])}"
                       f"\n\n{parts_text}") + (dummy.block(bundle) if mine == "center" else "")
             if notes.get("center"):
                 prompt += f"\n\n[이전 답]\n{_plain(state['answers']['center'])}\n\n[고칠 점]\n" + "\n".join(f"- {x}" for x in notes["center"])
@@ -662,10 +803,10 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
         caller.status.append((stage, "❌", str(err)))
         verification = render_verification(caller, state, bundle, run_dir / "verification.md") if run_dir.exists() else None
         if bundle is not None:
-            render_html(run_dir, bundle, specs)
+            render_html(run_dir, bundle, specs, fragments)
         return RunResult(tuple(caller.status), caller.calls, caller.reused, None, verification)
     verification = render_verification(caller, state, bundle, run_dir / "verification.md")
-    render_html(run_dir, bundle, specs)
+    render_html(run_dir, bundle, specs, fragments)
     return RunResult(tuple(caller.status), caller.calls, caller.reused, report, verification)
 
 
@@ -678,20 +819,27 @@ def _qa_notes(path):
             for item in answer if isinstance(item, dict)]
 
 
+def _layout(specs):
+    """{page: (title, owning prompt name or None, subheadings)} in page order, subheadings from the owner's 소제목."""
+    owners = {p: n for n in (*PART_NAMES, "center") for p in specs[n].pages}
+    return {p: (title, owners.get(p), specs[owners[p]].subs[p] if p in owners else subs)
+            for p, (title, subs) in PAGES.items()}
+
+
 def render_report(specs, answers, bundle, path, bad_format=()):
     """Report pages in layout order; each page's text comes from the prompt whose 리포트 칸 lists it."""
-    owners = {p: n for n in (*PART_NAMES, "center") for p in specs[n].pages}
     lines = [f"# {bundle.stock_name}({bundle.stock_code}) {bundle.year} 리서치 리포트", ""]
-    for page, (title, subtitles) in PAGES.items():
+    for page, (title, owner, subtitles) in _layout(specs).items():
         lines += [f"## {page}쪽 {title}", ""]
         if page == 1:
             lines += [price_line(bundle), ""]
-        owner = owners.get(page)
         sections = answers.get(owner, {})
         missing = "(확인 필요: 다시 불러도 소제목이 목차와 다름)" if owner in bad_format else "(비어 있음)"
         for sub in subtitles:
+            if page in PREFIX_PAGES and owner not in bad_format and not sections.get(sub):
+                continue
             lines += [f"### {sub}", "", sections.get(sub) or missing, ""]
-    shown = {s for _, subs in PAGES.values() for s in subs}
+    shown = {s for _, _, subs in _layout(specs).values() for s in subs}
     extra = [(n, t, x) for n, sec in answers.items() for t, x in sec.items() if t not in shown]
     if extra:
         lines += ["## 목차에 없는 소제목 (AI가 만든 것)", ""]
@@ -708,7 +856,7 @@ def _latest(run_dir, name):
     return max(found)[2] if found else None
 
 
-def render_html(run_dir, bundle, specs):
+def render_html(run_dir, bundle, specs, fragments=None):
     """report.html from the files a run left in run_dir (no Gemini call), so an old run folder converts too.
     Claims are checked again with the engine copy in use, so an old folder shows today's verdicts."""
     from web_report import report_data, write_html  # web_report imports this module, so not at the top
@@ -732,10 +880,9 @@ def render_html(run_dir, bundle, specs):
         checked["파트"] = [specs[o].part if o in specs else "알 수 없음" for o in checked["claim_id"].map(owners)]
         checked["발췌 대조"] = [excerpt_check(r["문장"], r["근거 id"], r["적은 숫자"], excerpt_texts, excerpt_sources)
                             for _, r in checked.iterrows()]
-    page_owner = {p: n for n in (*PART_NAMES, "center") for p in specs[n].pages}
-    pages = {p: {s: answers.get(page_owner.get(p), {}).get(s) for s in subs} for p, (_, subs) in PAGES.items()}
+    pages = {p: {s: answers.get(owner, {}).get(s) for s in subs} for p, (_, owner, subs) in _layout(specs).items()}
     pages, checked = dummy.mark_inputs(bundle, pages, checked)
-    return write_html(dummy.mark_data(report_data(bundle, pages, checked), bundle), run_dir / "report.html")
+    return write_html(dummy.mark_data(report_data(bundle, pages, checked), bundle), run_dir / "report.html", fragments)
 
 
 def render_verification(caller, state, bundle, path):
@@ -760,7 +907,8 @@ def render_verification(caller, state, bundle, path):
     else:
         lines.append("(실행 안 됨)" if cross is None else f"(형식 오류) {cross}")
     lines += ["", "## ③ 사람 체크리스트", ""]
-    lines += [f"- [ ] 형식 확인 필요 ({n}): 다시 불러도 JSON 키가 목차 소제목과 다름" for n in sorted(state["bad_format"])]
+    lines += [f"- [ ] 형식 확인 필요 ({n}): 다시 불러도 JSON 키가 목차 소제목과 다름. 써야 할 키: {keys}"
+              for n, keys in sorted(state["bad_format"].items())]
     lines += [f"- [ ] 품질 점검 지적 ({q['파트']}): {q['지적']}" for q in state["qa"]]
     lines += [f"- [ ] 숫자 뽑기 확인 필요 ({n}): 숫자 {k}개가 있는데 그 글만 따로 뽑아도 주장 0개"
               for n, k in state["missed"].items()]

@@ -10,6 +10,7 @@ Expects engine/ on sys.path. Member-facing messages are Korean on purpose.
     segment_sales()   영업부문 표(연결 주석)와 매출실적 표(II-4)를 공통 표 줄로 바꾸고 합계를 점검해요
     excerpts()        "II. 사업의 내용" 중 지정한 절의 글을 글자 수 상한까지 잘라 와요
     industry_code()   DART 기업개황에서 업종코드(KSIC)를 받아요 (업종명은 DART가 주지 않아요)
+    industry_name()   업종코드의 이름을 data/ksic/의 분류표(한국표준산업분류 11차)에서 찾아요
 """
 
 import io
@@ -23,6 +24,14 @@ import pandas as pd
 from collect import DART_URL, REVIEW, CollectError, _dart_status, collect_table, dart_corp, http_get, to_number
 
 COMPANY_SOURCE = "DART 기업개황 API"
+KSIC_DIR = Path(__file__).resolve().parent.parent / "data" / "ksic"
+# DART does not say which revision induty_code follows; docs/traps.md and data/ksic/README.md record how 11 was checked.
+KSIC_REVISION = "11"
+KSIC_SOURCE = "국가데이터처 산업직업분류 연계표 (한국표준산업분류 11차)"
+KSIC_URL = "https://www.data.go.kr/data/15159305/fileData.do"
+KSIC_AS_OF = "2026-05-06 수정본"
+NOT_IN_TABLE = "분류표에 없음"
+NO_TABLE = "분류표 파일을 못 찾음"
 DOC_SOURCE_NOTE = "DART 사업보고서 원문: 연결재무제표 주석 영업부문"
 DOC_SOURCE_BUSINESS = "DART 사업보고서 원문: II. 사업의 내용"
 BUSINESS_NOTE = "L-0-2-{}-L1"
@@ -41,6 +50,24 @@ def industry_code(stock_code, api_key):
     data = http_get(f"{DART_URL}/company.json", {"crtfc_key": api_key, "corp_code": dart_corp(stock_code, api_key)[0]}).json()
     _dart_status(data)
     return (data.get("induty_code") or "").strip()
+
+
+def industry_name(code, folder=KSIC_DIR):
+    """(name, "") of a DART KSIC code, or ("", why not), from the agency's linkage table kept unchanged.
+    In a row of revision N, 신분류 is revision N and 구분류 is N-1 (one to many, so old codes repeat), so names
+    come from 신분류 only. Leading zeros are dropped (small class 011 is written 11, like division 11), so the
+    code is matched at the level its length gives (분류범위 2~5 is 2~5 digits) after padding to that length."""
+    files = sorted(Path(folder).glob("*.csv"))
+    if len(files) != 1:
+        return "", f"{NO_TABLE} ({Path(folder).name}/ 폴더에 CSV가 하나 있어야 하는데 {len(files)}개)"
+    if not (code.isdigit() and 2 <= len(code) <= 5):
+        return "", f"{NOT_IN_TABLE} (코드 {code}는 2~5자리 숫자가 아님)"
+    table = pd.read_csv(files[0], encoding="cp949", dtype=str)
+    rows = table[(table["분류종류"] == "KSIC") & (table["분류차순정보"] == KSIC_REVISION) & (table["분류범위"] == str(len(code)))]
+    names = rows.loc[rows["신분류코드"].str.zfill(len(code)) == code, "신분류항목명"].drop_duplicates().tolist()
+    if len(names) > 1:
+        return "", f"분류표에 이름이 여러 개라 고르지 않음: {names}"
+    return (names[0], "") if names else ("", NOT_IN_TABLE)
 
 
 def report_rcept_no(records, year):

@@ -14,9 +14,8 @@ from pathlib import Path
 
 from collect import is_blank
 from engine import FIX, PASS
-from layout import PAGES
 from market import PER_SHARE_ITEMS, current_price
-from pipeline import _eok, all_rows
+from pipeline import _eok, all_rows, business_products, ksic_source, main_product
 
 TEMPLATE = Path(__file__).resolve().parent / "web" / "template.html"
 NEED = "확인 필요"
@@ -25,9 +24,6 @@ SEVERITY = {"pass": 0, "hold": 1, "reject": 2}
 DATA_BLOCK = re.compile(r'(<script type="application/json" id="report-data">)(.*?)(</script>)', re.S)
 CITATION = re.compile(r"(?<![A-Za-z0-9])[ME]\d+(?!\d)|\d{6}\|[^|\]\n]+\|[^|\]\n]+\|\d{4}-\d{2}-\d{2}")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
-# shortcut: the industry chart line is fixed to Nongshim's main product (11/16 decision); other stocks show 확인 필요 until a rule is chosen.
-SERIES_ITEM = "품목 매출(라면, 합계)"
-SERIES_SOURCE = "DART 사업보고서 원문: II. 사업의 내용"
 LOWER_IS_BETTER = {"부채비율"}
 TRENDS = {"개선": "up", "악화": "down", "횡보": "flat"}
 INDUSTRY_HEADER = ("업종", "추세", "한 줄 제목")
@@ -58,6 +54,11 @@ def _why(metric_id, texts):
             if _citations(sentence) == {metric_id}:
                 return sentence.strip()
     return ""
+
+
+def _unused(text):
+    """A slot with nothing to show; the center prompt fills a slot it has no point for with "해당 없음 ..."."""
+    return not text or not text.strip() or text.strip().startswith("해당 없음")
 
 
 def _citations(text):
@@ -121,27 +122,29 @@ def report_data(bundle, pages, checked):
         rows.append({"item": f"{name} ({ids})", "prev": prev, "curr": curr, "kind": "ratio",
                      **({"lower_is_better": True} if name in LOWER_IS_BETTER else {})})
 
-    segments = bundle.segments
-    line = (segments[(segments["항목"] == SERIES_ITEM) & (segments["출처"] == SERIES_SOURCE)].sort_values("기준일")
-            if not segments.empty else segments)
+    product, products = main_product(bundle)[0], business_products(bundle.segments)
+    line = products[(products["품목"] == product) & (products["종류"] == "합계")].sort_values("기준일")
     series = [{"period": r["기준일"][:4], "value": _eok_number(r)} for _, r in line.iterrows()]
-    series_label = (f"{SERIES_ITEM.removeprefix('품목 매출(').split(',')[0]} 매출 (II. 사업의 내용 품목 표 합계, 억원) "
-                    f"[{line['source_id'].iloc[0]}]" if len(line) else NEED)
+    series_label = (f"{product} 매출 (II. 사업의 내용 품목 표 합계, 억원) [{line['source_id'].iloc[0]}]"
+                    if product and len(line) else NEED)
 
     body = lambda page: {s: t for s, t in pages.get(page, {}).items() if not (page == PANEL_PAGES["industry"] and s in INDUSTRY_HEADER)}
     notes = lambda page: [{"text": p, "source": None} for p in _paragraphs(_text(body(page)))] or [{"text": NEED, "source": None}]
     industry = pages.get(PANEL_PAGES["industry"], {})
     summary_text = _paragraphs(_text(pages.get(1, {})))
     points = []
-    for sub in PAGES[5][1]:
-        text = pages.get(5, {}).get(sub) or ""
+    for text in pages.get(5, {}).values():
+        if _unused(text):
+            continue
         cited = _citations(text)
         refs = [panel for panel, page in PANEL_PAGES.items() if cited & _citations(_text(pages.get(page, {})))]
-        points.append({"text": text or NEED, "refs": refs})
+        points.append({"text": text, "refs": refs})
 
     return {
         "meta": {"is_example": False, "ticker": bundle.stock_code, "name": bundle.stock_name, "industry": industry.get("업종") or NEED,
-                 "as_of": records["기준일"].max(), "currency": "KRW"},
+                 "as_of": records["기준일"].max(), "currency": "KRW",
+                 "ksic": {"code": bundle.industry_code or None, "name": bundle.industry_name or None,
+                          "source": ksic_source(bundle) or None}},
         "summary": {"opinion": NEED, "one_line": summary_text[0] if summary_text else NEED,
                     "current_price": None if price is None else float(price["값"]),
                     "price_as_of": None if price is None else price["기준일"],
@@ -151,11 +154,13 @@ def report_data(bundle, pages, checked):
         "industry": {"trend": TRENDS.get((industry.get("추세") or "").strip()),
                      "headline": industry.get("한 줄 제목") or NEED, "series_label": series_label,
                      "series": series, "notes": notes(PANEL_PAGES["industry"])},
-        "company": {"unit": "단위: 억원(공통 재무 표 값을 코드가 바꿈), 비율은 %(지표 표 M#)",
+        "company": {"unit": "단위: 억 원 (연결 재무제표 기준), 비율: %",
                     "periods": [str(year - 1), str(year)], "rows": rows, "drivers": notes(PANEL_PAGES["company"])},
         "valuation": {"method": NEED, "method_reason": "", "bps": _metric_value(metrics, "BPS"), "multiples": [],
                       "target_multiple": None, "conclusion": _text(pages.get(PANEL_PAGES["valuation"], {})) or NEED},
-        "conclusion": {"points": points},
+        "conclusion": {"points": points or [{"text": NEED, "refs": []}]},
+        # For section.html: every page's subheadings in the owning prompt's order, an unused slot kept with "".
+        "pages": {str(p): {s: "" if _unused(t) else t for s, t in subs.items()} for p, subs in pages.items()},
         "verification": {"claims": _verification(checked) if checked is not None else []},
         # The page hides citations in the text; this maps a rid (first four fields, as the engine reads a short rid)
         # or an M# (its first input row) to the S# its footnote points at.
@@ -167,11 +172,30 @@ def report_data(bundle, pages, checked):
     }
 
 
-def write_html(data, path):
-    block = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False).replace("</", "<\\/")
-    html, n = DATA_BLOCK.subn(lambda m: f"{m[1]}\n{block}\n{m[3]}", TEMPLATE.read_text(encoding="utf-8"), count=1)
+def _fill_block(html, block_id, value):
+    # "<\/" is a valid JSON escape for "/", so the text stays exact while no "</script>" can end the block early.
+    text = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).replace("</", "<\\/")
+    html, n = re.subn(rf'(<script type="application/json" id="{block_id}">)(.*?)(</script>)',
+                      lambda m: f"{m[1]}\n{text}\n{m[3]}", html, count=1, flags=re.S)
     if n != 1:
-        raise ValueError(f"{TEMPLATE} has no <script id=\"report-data\"> block")
+        raise ValueError(f"{TEMPLATE} has no <script id=\"{block_id}\"> block")
+    return html
+
+
+def write_html(data, path, fragments=None):
+    """fragments: {part: section.html path}; the page runs each in place of the panels that part owns."""
+    shown = {part: {"file": Path(f).as_posix(), "html": Path(f).read_text(encoding="utf-8")} for part, f in (fragments or {}).items()}
+    html = _fill_block(_fill_block(TEMPLATE.read_text(encoding="utf-8"), "report-data", data), "report-fragments", shown)
     path = Path(path)
     path.write_text(html, encoding="utf-8")
     return path
+
+
+def redraw(path, fragments=None):
+    """preview.html next to a report.html, drawn with today's template and fragments from the JSON the report
+    carries: no Gemini, DART or price call, so its numbers stay those of its run, and the report is left as it was."""
+    path = Path(path)
+    found = DATA_BLOCK.search(path.read_text(encoding="utf-8"))
+    if not found:
+        raise ValueError(f"{path.as_posix()}에 report-data 블록이 없어요")
+    return write_html(json.loads(found[2]), path.with_name("preview.html"), fragments)

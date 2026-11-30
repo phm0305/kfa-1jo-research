@@ -1,0 +1,435 @@
+{
+  "ticker": "004370",
+  "as_of": "2025-12-31",
+  "preview_date": "2026-11-30",
+  "mode": "local_simulation",
+  "comparison_price": {
+    "date": "2026-11-19",
+    "close_krw": 342000,
+    "valid_as_current": false
+  },
+  "current_price_krw": null,
+  "current_gap_pct": null,
+  "approved_target_multiples": null,
+  "forecast": {
+    "year": 2026,
+    "source": "nongshim_web_sample.json",
+    "historical_inputs": {
+      "sales": 3514315500097,
+      "ebit": 183933032197,
+      "net_income": 170132973883,
+      "equity": 2830704457688,
+      "shares": 5834188
+    },
+    "payout": 0.2,
+    "net_income_conversion": 0.9249723763634824,
+    "scenarios": [
+      {
+        "scenario": "Bear",
+        "growth": 0.0,
+        "operating_margin": 0.0474,
+        "revenue_krw": 3514315500097.0,
+        "operating_income_krw": 166578554704.59778,
+        "net_income_krw": 154080561596.30615,
+        "eps_krw": 26409.94112570698,
+        "bps_krw": 506320.48658100236
+      },
+      {
+        "scenario": "Base",
+        "growth": 0.022,
+        "operating_margin": 0.0523,
+        "revenue_krw": 3591630441099.1343,
+        "operating_income_krw": 187842272069.4847,
+        "net_income_krw": 173748912777.62708,
+        "eps_krw": 29781.164538685945,
+        "bps_krw": 509017.4653113855
+      },
+      {
+        "scenario": "Bull",
+        "growth": 0.044,
+        "operating_margin": 0.0572,
+        "revenue_krw": 3668945382101.268,
+        "operating_income_krw": 209863675856.19254,
+        "net_income_krw": 194118102969.078,
+        "eps_krw": 33272.51418176411,
+        "bps_krw": 511810.545025848
+      }
+    ]
+  },
+  "valuation_results": [
+    {
+      "scenario": "Bear",
+      "model": "PER",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    },
+    {
+      "scenario": "Bear",
+      "model": "PBR",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    },
+    {
+      "scenario": "Bear",
+      "model": "EV/EBITDA",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "기업가치 조정 범위·확정 배수 미확인"
+    },
+    {
+      "scenario": "Bear",
+      "model": "DCF",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "할인율·ΔNWC 근거 미확인"
+    },
+    {
+      "scenario": "Bear",
+      "model": "PSR",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    },
+    {
+      "scenario": "Base",
+      "model": "PER",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    },
+    {
+      "scenario": "Base",
+      "model": "PBR",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    },
+    {
+      "scenario": "Base",
+      "model": "EV/EBITDA",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "기업가치 조정 범위·확정 배수 미확인"
+    },
+    {
+      "scenario": "Base",
+      "model": "DCF",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "할인율·ΔNWC 근거 미확인"
+    },
+    {
+      "scenario": "Base",
+      "model": "PSR",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    },
+    {
+      "scenario": "Bull",
+      "model": "PER",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    },
+    {
+      "scenario": "Bull",
+      "model": "PBR",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    },
+    {
+      "scenario": "Bull",
+      "model": "EV/EBITDA",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "기업가치 조정 범위·확정 배수 미확인"
+    },
+    {
+      "scenario": "Bull",
+      "model": "DCF",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "할인율·ΔNWC 근거 미확인"
+    },
+    {
+      "scenario": "Bull",
+      "model": "PSR",
+      "per_share_krw": null,
+      "gap_pct": null,
+      "missing_reason": "확정 목표 배수 미제공"
+    }
+  ],
+  "details": {
+    "source_note": "로컬 저장 자료 기준. 재무·상각비는 저장된 샘플이 인용한 FY2025 연결 공시, 비교기업 배수는 저장된 증권사 자료의 2026-11-06 기준 2026E 수치입니다. 원문은 이번 작업에서 다시 조회하지 않았습니다.",
+    "sources": [
+      {
+        "label": "유안타증권 국내 동종기업 비교표 (3쪽)",
+        "url": "https://file.myasset.com/sitemanager/upload/2026/1019/140529/20261019140529313_0_ko.pdf"
+      }
+    ],
+    "explanations": {
+      "models": "다년 흑자는 PER 검토의 출발점입니다. 일회성 손익과 ROE 추이 검증을 마치기 전까지 PER·PBR은 후보로 둡니다.",
+      "market": "11월 19일 종가는 과거 시장 배수의 재현에 사용했습니다. 미리보기 기준일(11월 30일)에 7일을 초과해 현재가와 현재 배수는 미산출입니다. 엔진 기준 EPS와 공시 기본 EPS의 차이는 보통주 귀속이익·가중평균 유통보통주식수 주석 확인이 필요합니다.",
+      "peers": "11월 6일 기준 농심의 2026년 예상 PER 12.2배는 삼양식품(17.1배)보다 낮고 오뚜기(9.9배)보다 높습니다. 두 업체 중앙값(13.5배)보다 약 10% 낮으며, 이 차이에는 성장률과 수익성 차이도 반영될 수 있습니다. 동종사 PBR은 저장 자료에 없어 미제공입니다. 이 중앙값은 참고 배수입니다.",
+      "forecast": "FY2025를 출발점으로 한 FY2026 모의 전망입니다. 매출 성장률과 영업이익률만 시나리오별로 바꾸고, 순이익 전환율과 배당성향은 고정했습니다.",
+      "values": "센터장 확정 목표 배수와 검증된 DCF 입력이 없어 주당가치는 미산출입니다. 현재 괴리율에는 유효 종가도 필요합니다.",
+      "cashflow": "2025년 감가·무형자산상각비 합계는 약 1,274억 원으로 EBITDA의 약 41%입니다. EBITDA 3,113억 원 중 상당 부분이 비현금 비용을 다시 더한 금액이라, 현금 창출력을 판단할 때 자산 취득 지출도 함께 봐야 합니다."
+    },
+    "price_series": [
+      {
+        "date": "2026-11-13",
+        "close": 366500
+      },
+      {
+        "date": "2026-11-16",
+        "close": 359000
+      },
+      {
+        "date": "2026-11-17",
+        "close": 347000
+      },
+      {
+        "date": "2026-11-18",
+        "close": 352500
+      },
+      {
+        "date": "2026-11-19",
+        "close": 342000
+      }
+    ],
+    "models": [
+      [
+        "PER",
+        "주력 후보",
+        "2024·2025년 흑자. 일회성 손익 확인 및 확정 배수 미제공"
+      ],
+      [
+        "PBR",
+        "보조 후보",
+        "양의 BPS. ROE 수준·추이 확인 및 확정 배수 미제공"
+      ],
+      [
+        "EV/EBITDA",
+        "조건부",
+        "상각비 확보. 주주가치 조정 범위(리스·비지배지분) 확인 및 확정 배수 미제공"
+      ],
+      [
+        "DCF",
+        "보류",
+        "영업순운전자본 실측 변동과 검증된 할인율 미제공"
+      ],
+      [
+        "PSR",
+        "조건부",
+        "동종기업 수익성 비교 및 확정 배수 미제공"
+      ]
+    ],
+    "market": [
+      [
+        "과거 비교 종가 (2026-11-19)",
+        342000,
+        "원"
+      ],
+      [
+        "FY2025 엔진 기준 EPS (기말 유통보통주)",
+        29161.38010688034,
+        "원"
+      ],
+      [
+        "FY2025 DART 공시 기본 EPS",
+        29342,
+        "원"
+      ],
+      [
+        "FY2025 BPS (2025-12-31)",
+        485192.5336804368,
+        "원"
+      ],
+      [
+        "2026-11-19 종가 / FY2025 EPS",
+        11.727839997507816,
+        "배"
+      ],
+      [
+        "2026-11-19 종가 / FY2025 BPS",
+        "0.70",
+        "배"
+      ],
+      [
+        "현재가·시가총액·현재 PER/PBR",
+        "미산출 · 유효 종가 미제공",
+        null
+      ]
+    ],
+    "peers": [
+      [
+        "농심 (004370)",
+        "2026E",
+        "12.2배",
+        null
+      ],
+      [
+        "삼양식품 (003230)",
+        "2026E",
+        "17.1배",
+        null
+      ],
+      [
+        "오뚜기 (007310)",
+        "2026E",
+        "9.9배",
+        null
+      ],
+      [
+        "국내 비교군 중앙값",
+        "2026E",
+        "13.5배",
+        null
+      ]
+    ],
+    "cashflow": [
+      [
+        "감가상각비",
+        1221.52,
+        "FY2025 연결감사보고서 주석 37"
+      ],
+      [
+        "무형자산상각비",
+        52.29,
+        "FY2025 연결감사보고서 주석 37"
+      ],
+      [
+        "EBITDA",
+        3113.14,
+        "영업이익 + 감가상각비 + 무형자산상각비"
+      ],
+      [
+        "유·무형자산 취득 현금지출",
+        678.55,
+        "FY2025 연결 현금흐름표"
+      ]
+    ],
+    "forecast": [
+      [
+        "2026E Bear",
+        35143.15500097,
+        1665.7855470459779,
+        1540.8056159630614,
+        26409.94112570698,
+        506320.48658100236
+      ],
+      [
+        "2026E Base",
+        35916.304410991346,
+        1878.4227206948472,
+        1737.4891277762708,
+        29781.164538685945,
+        509017.4653113855
+      ],
+      [
+        "2026E Bull",
+        36689.45382101268,
+        2098.6367585619255,
+        1941.18102969078,
+        33272.51418176411,
+        511810.545025848
+      ]
+    ],
+    "values": [
+      [
+        "Bear",
+        "PER",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ],
+      [
+        "Bear",
+        "PBR",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ],
+      [
+        "Bear",
+        "EV/EBITDA",
+        "미산출",
+        "기업가치 조정 범위·확정 배수 미확인"
+      ],
+      [
+        "Bear",
+        "DCF",
+        "미산출",
+        "할인율·ΔNWC 근거 미확인"
+      ],
+      [
+        "Bear",
+        "PSR",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ],
+      [
+        "Base",
+        "PER",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ],
+      [
+        "Base",
+        "PBR",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ],
+      [
+        "Base",
+        "EV/EBITDA",
+        "미산출",
+        "기업가치 조정 범위·확정 배수 미확인"
+      ],
+      [
+        "Base",
+        "DCF",
+        "미산출",
+        "할인율·ΔNWC 근거 미확인"
+      ],
+      [
+        "Base",
+        "PSR",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ],
+      [
+        "Bull",
+        "PER",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ],
+      [
+        "Bull",
+        "PBR",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ],
+      [
+        "Bull",
+        "EV/EBITDA",
+        "미산출",
+        "기업가치 조정 범위·확정 배수 미확인"
+      ],
+      [
+        "Bull",
+        "DCF",
+        "미산출",
+        "할인율·ΔNWC 근거 미확인"
+      ],
+      [
+        "Bull",
+        "PSR",
+        "미산출",
+        "확정 목표 배수 미제공"
+      ]
+    ]
+  }
+}

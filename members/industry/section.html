@@ -1,0 +1,184 @@
+<!-- 2쪽 산업분석 패널 (장수련). 지시서 원안의 (a)~(e)에 (f) 쟁점, (g) 볼 지표를 더해 그린다.
+     숫자는 전부 data(JSON)에서만 가져온다. 새 소제목(산업 설명·차트 제목·밸류체인·영향 요인·경쟁 구도·쟁점·볼 지표)이 없는
+     예전 결과에서는 그 칸만 숨기고, 본문의 근거 ①~④를 (a)(b)(d)(e)에 나눠 넣는다. -->
+<div data-panel="industry">
+  <div class="panel-head"><h2 id="h-industry">산업 분석</h2></div>
+
+  <div class="tile" style="display:flex;flex-direction:column;gap:6px">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span class="pill" id="my-trend"></span>
+      <span class="small muted" id="my-sector"></span>
+    </div>
+    <h3 id="my-headline" style="margin:0"></h3>
+    <div id="my-gist"></div>
+  </div>
+
+  <div id="my-sections" style="display:flex;flex-direction:column;gap:18px;margin-top:8px"></div>
+
+  <script>
+    const $ = (id) => root.querySelector("#" + id);
+    const ind = data.industry;
+    const page = ("pages" in data && "2" in data.pages) ? data.pages["2"] : {};
+    const pick = (k) => (k in page ? page[k] || "" : "");   // 없는 소제목은 빈 글 (예전 결과 대비)
+    const PLACE = "2쪽 산업";
+
+    // ── 머리: 추세 · 업종 · 산업 결론 한 줄 ──
+    const tr = $("my-trend");
+    tr.textContent = ind.trend === "up" ? "개선 ▲" : ind.trend === "down" ? "악화 ▼" : ind.trend === "flat" ? "횡보" : "확인 필요";
+    tr.classList.add(ind.trend === "up" ? "up" : ind.trend === "down" ? "down" : "hold");
+    // 추세는 산업 통계·동종사 자료가 엔진에 들어오기 전까지 회사 공시 숫자로 판단한 값이다
+    $("my-sector").textContent = [data.meta.industry && `업종: ${data.meta.industry}`, "추세: 회사 공시 기준"].filter(Boolean).join(" · ");
+    $("my-headline").textContent = ind.headline;
+
+    // ── 본문 나누기: 첫 줄 = 요점, "- " 줄 = 근거 ①②③④ ──
+    const bodyText = pick("본문") || (ind.notes || []).map((n) => n.text).join("\n");
+    const lines = bodyText.split("\n").map((s) => s.trim()).filter((s) => s && !s.startsWith("표 필요"));
+    const gist = lines.filter((s) => !s.startsWith("- ")).join(" ");
+    // 근거 앞의 "근거 ① 산업 정의와 유형:" 머리말은 소제목과 겹치므로 뺀다
+    const reasons0 = lines.filter((s) => s.startsWith("- ")).map((s) => s.slice(2).replace(/^근거\s*[①②③④]\s*[^:：]*[:：]\s*/, ""));
+
+    // ── 중요한 부분 색 표시 ──
+    // 지시서가 AI에게 핵심 한 구절을 **…**로 감싸게 한다. 그 표시가 하나도 없는 예전 결과에서는
+    // 근거마다 마지막 쉼표 뒤의 결론 구절을 대신 표시한다(숫자는 바꾸지 않고 색만 입힘).
+    const MARKED = /\*\*[^*]+\*\*/.test(Object.values(page).join("\n") + bodyText);
+    const autoMark = (t) => {
+      if (MARKED || !t) return t;
+      // 근거 표시 [..] 밖의 마지막 쉼표를 찾는다
+      let depth = 0, cut = -1;
+      [...t].forEach((ch, i) => { if (ch === "[" || ch === "(") depth++; else if ((ch === "]" || ch === ")") && depth) depth--; else if (ch === "," && !depth) cut = i; });
+      if (cut < 0) return t;
+      // 쉼표 뒤 구절에서 끝의 근거 표시·마침표를 떼고, 중간에 근거 표시가 있으면 마지막 표시 뒤부터만 칠한다
+      const tail = t.slice(cut + 1);
+      const m = tail.match(/^([\s\S]*?)((?:\s*(?:\[[^\]]*\]|\(M\d+\)))*\s*[.。]?\s*)$/);
+      let body = m[1], start = cut + 1;
+      const lastCite = Math.max(body.lastIndexOf("]"), body.lastIndexOf(")"));
+      if (lastCite >= 0) { start += lastCite + 1; body = body.slice(lastCite + 1); }
+      const lead = body.match(/^\s*(?:으로|로|에서|에|은|는|이|가)?\s*/)[0];
+      start += lead.length; body = body.slice(lead.length);
+      if (body.trim().length < 4) return t;
+      return t.slice(0, start) + `**${body}**` + t.slice(start + body.length);
+    };
+    const reasons = reasons0.map(autoMark);
+    const hl = (html) => html.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:var(--accent);font-weight:600">$1</strong>');
+    const C = (t) => hl(ui.card(t, PLACE));      // ui.card(근거 표시 숨김·각주) + 색 표시
+    $("my-gist").innerHTML = gist ? C(gist) : "";
+
+    // 소제목 글을 "- " 줄 목록으로, 각 줄은 " | "로 나눈 칸으로
+    // 본문에 새어 나온 rid 원문 "(rid: 004370|항목|연결|2025-12-31)"은 "|" 때문에 표 칸을 깨뜨리므로 먼저 지운다
+    const RID = /\s*\(?rid:\s*\d{6}\|.*?\|(?:연결|별도|해당 없음)\|\d{4}-\d{2}-\d{2}[^)]*\)?/g;
+    const rowsOf = (name) => pick(name).replace(RID, "").split("\n").map((s) => s.trim())
+      .filter((s) => s.startsWith("- ")).map((s) => s.slice(2).split("|").map((c) => c.trim()));
+    const keyLines = (name) => Object.fromEntries(pick(name).split("\n")
+      .map((s) => s.replace(/^-\s*/, "").trim()).filter((s) => s.includes(":"))
+      .map((s) => [s.slice(0, s.indexOf(":")).trim(), s.slice(s.indexOf(":") + 1).trim()]));
+    const strip = (s) => String(s || "").replace(/\s*\[[^\]]*\]/g, "").replace(/\*\*/g, "").trim();   // 그림 글자에서 근거 표시·강조 표시 빼기
+    const card = (t) => (t ? `<ul class="notes"><li>${C(t)}</li></ul>` : "");
+    const caption = (n, t) => `<div style="margin:12px 0 6px;font-size:14px;font-weight:600">[${n}] ${ui.esc(t)}</div>`;
+
+    // ── [그림 1] 밸류체인: 전방 → 대상 산업(회사 위치) → 후방 ──
+    function valueChain() {
+      const v = keyLines("밸류체인");
+      if (!v["대상"]) return "";
+      const list = (s) => strip(s).split(",").map((t) => t.trim()).filter(Boolean).slice(0, 4);   // 근거 표시를 먼저 지우고 쉼표로 나눔
+      const up = list(v["전방"]), down = list(v["후방"]);
+      const W = 560, H = 190, cw = 144, gap = 55;
+      // 상자 안 글자: 괄호 속 설명은 둘째 줄로, 상자 폭에 맞춰 글자 크기를 줄인다
+      const fit = (t, w, max) => Math.max(8.5, Math.min(max, (w - 10) / Math.max(1, [...t].length)));
+      const box = (x, y, w, h, t, strong) => {
+        const k = t.indexOf("("), main = k > 0 ? t.slice(0, k) : t, sub = k > 0 ? t.slice(k) : "";
+        const style = (fs, c) => `fill:${c};font-family:var(--font-body);font-size:${fs.toFixed(1)}px`;
+        return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" style="fill:${strong ? "rgba(138,180,255,0.12)" : "rgba(0,0,0,0.22)"};stroke:${strong ? "var(--accent)" : "var(--line)"}"/>` +
+          (sub
+            ? `<text x="${x + w / 2}" y="${y + h / 2 - 1}" text-anchor="middle" style="${style(fit(main, w, 12), "var(--text)")}">${ui.esc(main)}</text>` +
+              `<text x="${x + w / 2}" y="${y + h / 2 + 10}" text-anchor="middle" style="${style(fit(sub, w, 10), "var(--muted)")}">${ui.esc(sub)}</text>`
+            : `<text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle" style="${style(fit(main, w, 12), "var(--text)")}">${ui.esc(main)}</text>`);
+      };
+      const column = (x, items) => items.map((t, i) => {
+        const h = Math.min(38, (150 - 8 * (items.length - 1)) / items.length);
+        return box(x, 28 + i * (h + 8), cw, h, t, false);
+      }).join("");
+      const mid = 10 + cw + gap;
+      let g = `<text x="${10 + cw / 2}" y="16" text-anchor="middle">전방 (공급)</text>` +
+              `<text x="${mid + cw / 2}" y="16" text-anchor="middle">대상 산업</text>` +
+              `<text x="${mid + cw + gap + cw / 2}" y="16" text-anchor="middle">후방 (수요)</text>`;
+      g += column(10, up) + column(mid + cw + gap, down);
+      g += `<rect x="${mid}" y="28" width="${cw}" height="150" rx="12" style="fill:rgba(138,180,255,0.12);stroke:var(--accent)"/>`;
+      const target = strip(v["대상"]);
+      g += `<text x="${mid + cw / 2}" y="82" text-anchor="middle" style="fill:var(--text);font-family:var(--font-body);font-size:${fit(target, cw, 14).toFixed(1)}px;font-weight:600">${ui.esc(target)}</text>`;
+      g += box(mid + 10, 112, cw - 20, 44, `● ${data.meta.name}`, true);
+      [10 + cw + 8, mid + cw + 8].forEach((x) =>
+        g += `<path d="M${x} 103 h${gap - 18} m-7 -6 l7 6 l-7 6" style="fill:none;stroke:var(--muted);stroke-width:2"/>`);
+      return caption("그림 1", `밸류체인 — ${data.meta.name}${v["위치"] ? "은 " + strip(v["위치"]) + "에 위치" : ""}`) +
+             `<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-width:560px" role="img" aria-label="밸류체인">${g}</svg>` +
+             (v["가격 결정"] ? `<div class="tile" style="margin-top:8px"><div class="k">가격 결정력</div>${C(v["가격 결정"])}</div>` : "");
+    }
+
+    // ── 산업 설명(처음 읽는 사람용) + 범위(포함·제외) ──
+    function intro() {
+      const v = keyLines("산업 설명");
+      if (!v["설명"] && !v["범위"]) return "";
+      return (v["설명"] ? `<div class="tile"><div class="k">이 산업은</div>${C(v["설명"])}</div>` : "") +
+             (v["범위"] ? `<div class="small muted" style="margin:6px 0 10px">분석 범위 · ${C(v["범위"])}</div>` : "");
+    }
+
+    // ── [차트 1] 주 지표 추이 (막대). 지금 엔진이 주는 주 지표 = industry.series ──
+    function chart1() {
+      const s = (ind.series || []).filter((p) => p.value !== null && p.value !== undefined);
+      if (!s.length) return "";
+      const W = 560, H = 170, L = 56, R = 16, T = 20, B = 26;
+      const hi0 = Math.max(...s.map((p) => p.value));
+      const raw = hi0 / 4, mag = 10 ** Math.floor(Math.log10(raw));
+      const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= raw);
+      const hi = Math.ceil(hi0 / step) * step;
+      const y = (v) => T + (hi - v) * (H - T - B) / hi;
+      const bw = Math.min(70, (W - L - R) / s.length * 0.55);
+      const cx = (i) => L + (W - L - R) * (i + 0.5) / s.length;
+      let g = "";
+      for (let t = 0; t <= hi + step / 2; t += step) {
+        g += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="rgba(255,255,255,0.07)"/>` +
+             `<text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${ui.fmt(t, 0)}</text>`;
+      }
+      s.forEach((p, i) => {
+        const x = cx(i) - bw / 2, top = y(p.value), h = y(0) - top, r = Math.min(4, bw / 2, h);
+        g += `<path d="M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${y(0)} Z" style="fill:${i === s.length - 1 ? "var(--accent)" : "rgba(138,180,255,0.45)"}"><title>${ui.esc(p.period)}: ${ui.fmt(p.value)}</title></path>` +
+             `<text x="${cx(i)}" y="${top - 6}" text-anchor="middle" style="fill:var(--text)">${ui.fmt(p.value)}</text>` +
+             `<text x="${cx(i)}" y="${H - 8}" text-anchor="middle">${ui.esc(p.period)}</text>`;
+      });
+      g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" style="stroke:var(--muted)"/>`;
+      const title = strip(pick("차트 제목")) || strip(ind.series_label);
+      return caption("차트 1", title) +
+             `<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-width:560px" role="img" aria-label="주 지표 추이">${g}</svg>` +
+             `<div class="small muted">${ui.card(ind.series_label || "", PLACE)}</div>`;
+    }
+
+    // ── 표: 근거 번호가 든 칸은 ui.card(각주), 방향 칸은 색, 나머지는 글자 그대로 ──
+    // opts.dirCol: +/− 방향 칸, opts.tone: {칸 번호: "up"|"down"} 칸 제목 색
+    function table(n, title, head, rows, opts = {}) {
+      if (!rows.length) return "";
+      const td = (c, j) => {
+        if (j === opts.dirCol)
+          return `<td style="text-align:center;vertical-align:top;padding:10px 8px;font-weight:600;color:${/^[+＋]/.test(c) ? "var(--up)" : "var(--down)"}">${ui.esc(c)}</td>`;
+        const body = /\[|M\d|\*\*/.test(c) ? C(c) : ui.esc(strip(c));
+        return `<td style="text-align:left;white-space:normal;word-break:keep-all;vertical-align:top;padding:10px 12px">${body}</td>`;
+      };
+      const th = (h, j) => `<th style="text-align:left;padding:10px 12px;white-space:${j === opts.dirCol ? "nowrap" : "normal"}${opts.tone && opts.tone[j] ? `;color:var(--${opts.tone[j]})` : ""}">${ui.esc(h)}</th>`;
+      return caption(n, title) +
+        `<div class="table-wrap"><table><thead><tr>${head.map(th).join("")}</tr></thead>` +
+        `<tbody>${rows.map((r) => `<tr>${r.map(td).join("")}</tr>`).join("")}</tbody></table></div>`;
+    }
+
+    const sections = [
+      ["(a) 산업 정의와 구조", intro() + card(reasons[0]) + valueChain()],
+      ["(b) 성장과 국면", card(reasons[1]) + chart1()],
+      ["(d) 핵심 영향 요인 · 원가와 마진", card(reasons[2]) +
+        table("표 1", "핵심 영향 요인", ["요인", "방향", "근거"], rowsOf("영향 요인"), { dirCol: 1 })],
+      ["(e) 경쟁 구도", card(reasons.slice(3).join("\n")) +
+        table("표 2", "경쟁 구도", ["회사·구분", "지표", "근거"], rowsOf("경쟁 구도"))],
+      ["(f) 갈리는 쟁점", table("표 3", "같은 사실, 다른 해석", ["쟁점", "낙관 근거", "비관 근거"],
+        rowsOf("쟁점"), { tone: { 1: "up", 2: "down" } })],
+      ["(g) 앞으로 볼 지표", table("표 4", "이 값이 바뀌면 판단이 바뀐다", ["지표", "지금 값", "바뀌면"], rowsOf("볼 지표"))],
+    ];
+    $("my-sections").innerHTML = sections.filter(([, html]) => html)
+      .map(([t, html]) => `<div><h3 style="margin:0 0 10px">${ui.esc(t)}</h3>${html}</div>`).join("");
+  </script>
+</div>

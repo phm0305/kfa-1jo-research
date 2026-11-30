@@ -7,7 +7,7 @@ Run from the repo root: py -B -m pytest research-center/test_dart_doc.py -q
 import pandas as pd
 
 import collect as c
-from dart_doc import excerpts, load_document, segment_sales
+from dart_doc import NO_TABLE, NOT_IN_TABLE, excerpts, industry_name, load_document, segment_sales
 
 URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260311000001"
 
@@ -69,3 +69,15 @@ def test_filing_is_read_and_a_table_failing_its_checks_is_flagged_with_an_excerp
     [overview] = excerpts(root, (1,), max_chars=10, url=URL)
     body = "글로벌R&D부문 <당기> 설명"
     assert (overview["글"], overview["잘린 글자 수"]) == (body[:10], len(body) - 10)
+
+
+def test_ksic_names_come_from_the_new_revision_column_at_the_level_the_code_length_gives(tmp_path):
+    # Read from the committed agency file. Revision 10 calls 108 "동물용 사료 및 조제식품 제조업", and so does the
+    # old-code column of revision 11 rows, so reading either one would fail the first line.
+    assert industry_name("108") == ("기타 식품 제조업", "")
+    # The file writes small class 011 as "11", the same text as division 11.
+    assert industry_name("11") == ("음료 제조업", "")
+    assert industry_name("011") == ("작물 재배업", "")
+    assert industry_name("26111") == ("메모리용 전자집적회로 제조업", "")
+    assert industry_name("26110") == ("", NOT_IN_TABLE)
+    assert industry_name("108", tmp_path)[1].startswith(NO_TABLE)
