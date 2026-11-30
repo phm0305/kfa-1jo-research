@@ -156,7 +156,7 @@ def report_data(bundle, pages, checked):
         "industry": {"trend": TRENDS.get((industry.get("추세") or "").strip()),
                      "headline": industry.get("한 줄 제목") or NEED, "series_label": series_label,
                      "series": series, "notes": notes(PANEL_PAGES["industry"])},
-        "company": {"unit": "단위: 억원(공통 재무 표 값을 코드가 바꿈), 비율은 %(지표 표 M#)",
+        "company": {"unit": "단위: 억 원 (연결 재무제표 기준), 비율: %",
                     "periods": [str(year - 1), str(year)], "rows": rows, "drivers": notes(PANEL_PAGES["company"])},
         "valuation": {"method": NEED, "method_reason": "", "bps": _metric_value(metrics, "BPS"), "multiples": [],
                       "target_multiple": None, "conclusion": _text(pages.get(PANEL_PAGES["valuation"], {})) or NEED},
