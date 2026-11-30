@@ -19,6 +19,7 @@ import pipeline as p
 PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260311000001"
 TEMPLATE = Path(__file__).resolve().parent / "web" / "template.html"
+JSON_FIELDS = Path(__file__).resolve().parent / "json_fields.txt"
 
 
 def page_data(html):
@@ -33,6 +34,20 @@ def fits(got, want):
         keys = set(want[0]) - {"lower_is_better"}
         return isinstance(got, list) and all(set(g) - {"lower_is_better"} == keys for g in got)
     return True
+
+
+def field_paths(node, prefix=""):
+    """Every field path in node; a list contributes the paths that all of its elements have, so an empty list has none."""
+    if isinstance(node, dict):
+        out = []
+        for k, v in node.items():
+            path = f"{prefix}.{k}" if prefix else k
+            out += [path] + field_paths(v, path)
+        return out
+    if isinstance(node, list) and node:
+        each = [field_paths(item, f"{prefix}[]") for item in node]
+        return [path for path in each[0] if all(path in other for other in each[1:])]
+    return []
 
 
 def fake_bundle(stock_code, year, n_years, api_key):
@@ -121,6 +136,22 @@ def test_run_goes_through_fixes_only_the_flagged_part_and_reuses_everything_on_r
 
     second =p.run("004370", 2025, [prompts], tmp_path / "run", "key", "dart", quota_dirs=[tmp_path / "quota"])
     assert (second.calls, second.reused) == (0, 13)
+
+
+def test_the_report_json_still_has_every_field_members_fragments_may_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(p, "build_bundle", lambda *args: sales_bundle(NONGSHIM_SALES))
+    monkeypatch.setattr(e, "_call_gemini", fake_gemini)
+    p.run("004370", 2025, [PROMPTS], tmp_path / "run", "key", "dart", quota_dirs=[tmp_path / "quota"])
+
+    have = set(field_paths(page_data((tmp_path / "run" / "report.html").read_text(encoding="utf-8"))))
+    promised = [line for line in JSON_FIELDS.read_text(encoding="utf-8").splitlines() if line]
+    missing = [path for path in promised if path not in have]
+    assert not missing, (
+        "리포트 JSON에서 아래 칸이 빠졌어요. 엔진은 칸을 지우거나 이름을 바꾸지 않기로 약속했어요"
+        "(docs/section-guide.md 4번). 조원의 section.html이 이 칸을 읽고 있으면 그 패널이 기본 화면으로 돌아가요.\n"
+        + "".join(f"  - {path}\n" for path in missing)
+        + "칸 이름의 []는 목록의 모든 원소에 있어야 하는 칸이라는 뜻이에요.\n"
+        "일부러 지운 칸이면 research-center/json_fields.txt에서 그 줄을 지우는 커밋을 따로 만들어 기록을 남겨요.")
 
 
 def test_a_part_that_keeps_the_wrong_key_is_marked_for_review_without_the_quality_check(tmp_path, monkeypatch):
