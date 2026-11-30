@@ -23,7 +23,8 @@ import yaml
 
 import dummy
 from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, is_blank, now_kst
-from dart_doc import COMPANY_SOURCE, DOC_SOURCE_BUSINESS, excerpts, fetch_document, industry_code, load_document, report_rcept_no, segment_sales
+from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, excerpts,
+                      fetch_document, industry_code, industry_name, load_document, report_rcept_no, segment_sales)
 from excerpt_check import excerpt_check
 from engine import (FIX, METRIC_COLUMNS, METRIC_SPECS, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
                     compute_metrics, load_claims, render_check, with_ids)
@@ -98,6 +99,8 @@ class Bundle:
     segment_problems: tuple = ()
     industry_code: str = ""
     industry_problem: str = ""
+    industry_name: str = ""
+    industry_name_problem: str = ""
     prices: pd.DataFrame = field(default_factory=pd.DataFrame)
     price_error: str = ""
     price_stale: str = ""
@@ -173,11 +176,17 @@ def build_bundle(stock_code, year, n_years, api_key):
         owners, owner_error = pd.DataFrame(), str(err)
     # Appended after the engine's rows and metrics, so every existing rid and M# keeps its number.
     records = pd.concat([records, owners], ignore_index=True)
+    name_found, name_problem = industry_name(code) if code else ("", "")
+    if code and not name_problem.startswith(NO_TABLE):
+        # Appended last, so every existing S# keeps its number.
+        sources = pd.concat([sources, pd.DataFrame([{
+            "source_id": f"S{len(sources) + 1}", "출처": KSIC_SOURCE, "출처 URL": KSIC_URL, "줄 수": 1,
+            "수집 방법": "3 파일 다운로드", "신뢰도": "상", "기준일 범위": KSIC_AS_OF}])], ignore_index=True)
     metrics = pd.concat([metrics, valuation_metrics(records, prices, shares, stale, year, len(metrics) + 1, owner_error)],
                         ignore_index=True)
     metrics = pd.concat([metrics, export_share_metrics(segments, stock_code, years, len(metrics) + 1)], ignore_index=True)
     return Bundle(stock_code, name, year, records, metrics, sources, segments, tuple(found), tuple(problems),
-                  code, code_problem, prices, price_error, stale, shares, shares_error)
+                  code, code_problem, name_found, name_problem, prices, price_error, stale, shares, shares_error)
 
 
 def append_source(sources, collect):
@@ -296,6 +305,22 @@ def _company_source(bundle):
     return bundle.sources.loc[bundle.sources["출처"] == COMPANY_SOURCE, "source_id"].iloc[0]
 
 
+def ksic_source(bundle):
+    found = bundle.sources.loc[bundle.sources["출처"] == KSIC_SOURCE, "source_id"]
+    return found.iloc[0] if len(found) else ""
+
+
+def _company_text(bundle):
+    if not bundle.industry_code:
+        return f"(업종코드 없음{': ' + bundle.industry_problem if bundle.industry_problem else ''})"
+    row = pd.DataFrame([{"항목": "업종코드(KSIC)", "값": bundle.industry_code, "source_id": _company_source(bundle),
+                         "업종명": bundle.industry_name, "업종명 source_id": ksic_source(bundle),
+                         "비고": bundle.industry_name_problem}])
+    note = (f"(업종명은 한국표준산업분류 {KSIC_REVISION}차에서 코드 자릿수에 맞는 단계로 찾은 이름)" if bundle.industry_name
+            else f"(업종명 없음: {bundle.industry_name_problem})")
+    return f"{_csv(row)}\n{note}"
+
+
 def _csv(table):
     return table.to_csv(index=False, lineterminator="\n").rstrip("\n")
 
@@ -342,8 +367,7 @@ def bundle_text(bundle, scope=None, with_price=True):
     parts = [
         f"# 데이터 묶음: {bundle.stock_name}({bundle.stock_code}) {bundle.year} 사업보고서 기준",
         "## 회사 정보",
-        (f"항목,값,source_id\n업종코드(KSIC),{bundle.industry_code},{_company_source(bundle)}\n(업종명은 DART가 주지 않아 코드만)"
-         if bundle.industry_code else f"(업종코드 없음{': ' + bundle.industry_problem if bundle.industry_problem else ''})"),
+        _company_text(bundle),
         *(["## 주가와 주식수 (종가는 원, 주식수는 주. EPS·BPS·시가총액·PER·PBR은 지표 표에 있음)", price_line(bundle),
            *([_market_rows(bundle.prices)] if not bundle.prices.empty else [])]
           if with_price else ["## 주식수 (주. EPS·BPS는 지표 표에 있음)"]),
@@ -719,7 +743,8 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
         state["excerpt_sources"] = {e["source_id"] for e in bundle.excerpts if e["source_id"]}
         caller.status.append(("데이터 묶음", "✅", f"재무 {len(bundle.records)}줄, 사업부문 {len(bundle.segments)}줄, "
                                                   f"발췌 {len(bundle.excerpts)}개, 지표 {len(bundle.metrics)}개, "
-                                                  f"업종코드 {bundle.industry_code or '없음'} (기업개황 {now_kst()[:10]} 조회)"))
+                                                  f"업종코드 {bundle.industry_code or '없음'} (기업개황 {now_kst()[:10]} 조회), "
+                                                  f"업종명 {bundle.industry_name or '없음: ' + (bundle.industry_name_problem or '업종코드 없음')}"))
         caller.status.append(("주력 품목", "✅" if main_product(bundle)[0] else "⚠", main_product_line(bundle)))
         caller.status.append(("주가", "⚠" if bundle.prices.empty or bundle.price_stale else "✅",
                               price_line(bundle) + (f". 괴리율: 검증 실패 ({bundle.price_stale})" if bundle.price_stale else "")))

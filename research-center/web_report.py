@@ -15,7 +15,7 @@ from pathlib import Path
 from collect import is_blank
 from engine import FIX, PASS
 from market import PER_SHARE_ITEMS, current_price
-from pipeline import _eok, all_rows, business_products, main_product
+from pipeline import _eok, all_rows, business_products, ksic_source, main_product
 
 TEMPLATE = Path(__file__).resolve().parent / "web" / "template.html"
 NEED = "확인 필요"
@@ -142,7 +142,9 @@ def report_data(bundle, pages, checked):
 
     return {
         "meta": {"is_example": False, "ticker": bundle.stock_code, "name": bundle.stock_name, "industry": industry.get("업종") or NEED,
-                 "as_of": records["기준일"].max(), "currency": "KRW"},
+                 "as_of": records["기준일"].max(), "currency": "KRW",
+                 "ksic": {"code": bundle.industry_code or None, "name": bundle.industry_name or None,
+                          "source": ksic_source(bundle) or None}},
         "summary": {"opinion": NEED, "one_line": summary_text[0] if summary_text else NEED,
                     "current_price": None if price is None else float(price["값"]),
                     "price_as_of": None if price is None else price["기준일"],

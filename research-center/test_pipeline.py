@@ -377,3 +377,18 @@ def test_export_share_is_a_checkable_metric_from_the_total_row_and_blank_with_a_
     blank = p.export_share_metrics(domestic.segments, "004370", [2025], 2).iloc[0]
     assert blank["값"] is None and blank["상태"] == c.REVIEW
     assert blank["이유"] == "II-4 매출실적 표 총계 줄에 수출 칸이 없음 (내수·수출 구분이 없는 표)"
+
+
+def test_the_company_block_names_the_industry_or_says_the_table_does_not_have_it():
+    import dataclasses
+    import web_report as w
+    plain = fake_bundle("004370", 2025, 2, "key")
+    sources = pd.concat([plain.sources, pd.DataFrame([{"source_id": "S2", "출처": p.COMPANY_SOURCE},
+                                                      {"source_id": "S3", "출처": p.KSIC_SOURCE}])], ignore_index=True)
+    named = dataclasses.replace(plain, sources=sources, industry_code="108", industry_name="기타 식품 제조업")
+    assert ("항목,값,source_id,업종명,업종명 source_id,비고\n업종코드(KSIC),108,S2,기타 식품 제조업,S3,\n"
+            "(업종명은 한국표준산업분류 11차에서 코드 자릿수에 맞는 단계로 찾은 이름)") in p.bundle_text(named)
+    assert w.report_data(named, {}, None)["meta"]["ksic"] == {"code": "108", "name": "기타 식품 제조업", "source": "S3"}
+
+    missing = dataclasses.replace(named, industry_code="26110", industry_name="", industry_name_problem="분류표에 없음")
+    assert "업종코드(KSIC),26110,S2,,S3,분류표에 없음\n(업종명 없음: 분류표에 없음)" in p.bundle_text(missing)
