@@ -62,18 +62,19 @@
 | `meta.ticker`, `meta.name` | 종목코드, 종목명 |
 | `meta.industry` | 2쪽 `업종` 칸의 글 |
 | `meta.as_of` | 재무 자료의 가장 최근 기준일 |
+| `meta.ksic` | 업종. `code`(DART 업종코드), `name`(한국표준산업분류 11차 업종명), `source`(업종명 출처 S#). 분류표에 없는 코드면 `name`이 null이에요 |
 | `meta.is_example`, `meta.currency` | 예시 데이터인지(실제 실행은 false), 통화(KRW) |
 | `summary.opinion` | 투자의견. 지금은 늘 "확인 필요" |
 | `summary.one_line` | 1쪽 본문의 첫 문단 |
 | `summary.current_price`, `summary.price_as_of`, `summary.price_source` | 현재가(원), 그 기준일, 출처 번호(S#) |
 | `summary.upside_note` | 주가 검증에 실패하면 "검증 실패", 아니면 null |
-| `key_metrics[]` | 지표 카드 목록. 하나마다 `label`(이름과 M#), `value`, `unit`, `star`(판단 핵심인지), `why`(그 지표만 인용한 첫 문장), `source`(S#) |
+| `key_metrics[]` | 지표 카드 목록. 하나마다 `label`(이름과 M#), `value`, `unit`, `star`(판단 핵심인지), `why`(그 지표만 인용한 첫 문장), `source`(S#). 11/30부터 `수출 비중`(M#)도 나와요: 품목 표 총계 줄의 수출 ÷ 합계 × 100(%). 내수·수출 구분이 없는 표면 값이 null이에요 |
 | `industry.trend` | 2쪽 `추세` 칸. 개선 → "up", 악화 → "down", 횡보 → "flat", 그 밖에는 null |
 | `industry.headline` | 2쪽 `한 줄 제목` 칸 |
-| `industry.series_label`, `industry.series[]` | 차트 제목, 차트 점 목록(`period` 연도, `value` 억원) |
+| `industry.series_label`, `industry.series[]` | 차트 제목, 차트 점 목록(`period` 연도, `value` 억원). 차트 품목은 코드가 회사마다 골라요: 사업보고서 II-4 매출실적 표의 합계 줄 중 그 해 매출이 가장 큰 품목이고, 합계·총계·소계·에누리·기타 줄은 빼요. 제목에 그 품목 이름이 들어가요(예: "라면 매출 (...)"). 고를 품목이 없으면 "확인 필요" |
 | `industry.notes[]` | 2쪽에서 업종·추세·한 줄 제목을 뺀 나머지 소제목 글을 문단으로 나눈 것. 하나마다 `text`, `source` |
-| `company.unit`, `company.periods` | 표 단위 설명, 비교하는 두 해(예: ["2024", "2025"]) |
-| `company.rows[]` | 재무 표 줄. `item`, `prev`(앞 해), `curr`(이번 해), `kind`("amount" 억원 / "ratio" %). 낮을수록 좋은 비율에는 `lower_is_better`가 붙어요 |
+| `company.unit`, `company.periods` | 표 단위 설명("단위: 억 원 (연결 재무제표 기준), 비율: %"), 비교하는 두 해(예: ["2024", "2025"]) |
+| `company.rows[]` | 재무 표 줄. `item`, `prev`(앞 해), `curr`(이번 해), `kind`("amount" 억원 / "ratio" %). 낮을수록 좋은 비율에는 `lower_is_better`가 붙어요. `수출 비중 (M#, M#)` 줄도 여기 나와요 |
 | `company.drivers[]` | 3쪽 글을 문단으로 나눈 것. `text`, `source` |
 | `valuation.method`, `valuation.method_reason` | 적용 방식과 이유. 지금은 "확인 필요"와 빈칸 |
 | `valuation.bps`, `valuation.multiples[]`, `valuation.target_multiple` | BPS(원), 민감도 표의 배수 목록, 목표 배수 |
