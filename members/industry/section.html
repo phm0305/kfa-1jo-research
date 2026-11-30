@@ -13,7 +13,7 @@
     <div id="my-gist"></div>
   </div>
 
-  <div id="my-sections" style="display:flex;flex-direction:column;gap:14px;margin-top:4px"></div>
+  <div id="my-sections" style="display:flex;flex-direction:column;gap:18px;margin-top:8px"></div>
 
   <script>
     const $ = (id) => root.querySelector("#" + id);
@@ -72,8 +72,8 @@
       .map((s) => s.replace(/^-\s*/, "").trim()).filter((s) => s.includes(":"))
       .map((s) => [s.slice(0, s.indexOf(":")).trim(), s.slice(s.indexOf(":") + 1).trim()]));
     const strip = (s) => String(s || "").replace(/\s*\[[^\]]*\]/g, "").replace(/\*\*/g, "").trim();   // 그림 글자에서 근거 표시·강조 표시 빼기
-    const card = (t) => (t ? `<ul class="notes small"><li style="padding:10px 12px">${C(t)}</li></ul>` : "");
-    const caption = (n, t) => `<div class="small" style="margin:10px 0 4px;font-weight:600">[${n}] ${ui.esc(t)}</div>`;
+    const card = (t) => (t ? `<ul class="notes"><li>${C(t)}</li></ul>` : "");
+    const caption = (n, t) => `<div style="margin:12px 0 6px;font-size:14px;font-weight:600">[${n}] ${ui.esc(t)}</div>`;
 
     // ── [그림 1] 밸류체인: 전방 → 대상 산업(회사 위치) → 후방 ──
     function valueChain() {
@@ -110,14 +110,14 @@
         g += `<path d="M${x} 103 h${gap - 18} m-7 -6 l7 6 l-7 6" style="fill:none;stroke:var(--muted);stroke-width:2"/>`);
       return caption("그림 1", `밸류체인 — ${data.meta.name}${v["위치"] ? "은 " + strip(v["위치"]) + "에 위치" : ""}`) +
              `<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-width:560px" role="img" aria-label="밸류체인">${g}</svg>` +
-             (v["가격 결정"] ? `<div class="tile small" style="margin-top:6px;padding:10px 12px"><div class="k">가격 결정력</div>${C(v["가격 결정"])}</div>` : "");
+             (v["가격 결정"] ? `<div class="tile" style="margin-top:8px"><div class="k">가격 결정력</div>${C(v["가격 결정"])}</div>` : "");
     }
 
     // ── 산업 설명(처음 읽는 사람용) + 범위(포함·제외) ──
     function intro() {
       const v = keyLines("산업 설명");
       if (!v["설명"] && !v["범위"]) return "";
-      return (v["설명"] ? `<div class="tile small" style="padding:10px 12px"><div class="k">이 산업은</div>${C(v["설명"])}</div>` : "") +
+      return (v["설명"] ? `<div class="tile"><div class="k">이 산업은</div>${C(v["설명"])}</div>` : "") +
              (v["범위"] ? `<div class="small muted" style="margin:6px 0 10px">분석 범위 · ${C(v["범위"])}</div>` : "");
     }
 
@@ -157,13 +157,13 @@
       if (!rows.length) return "";
       const td = (c, j) => {
         if (j === opts.dirCol)
-          return `<td style="text-align:center;vertical-align:top;padding:7px 6px;font-weight:600;color:${/^[+＋]/.test(c) ? "var(--up)" : "var(--down)"}">${ui.esc(c)}</td>`;
+          return `<td style="text-align:center;vertical-align:top;padding:10px 8px;font-weight:600;color:${/^[+＋]/.test(c) ? "var(--up)" : "var(--down)"}">${ui.esc(c)}</td>`;
         const body = /\[|M\d|\*\*/.test(c) ? C(c) : ui.esc(strip(c));
-        return `<td style="text-align:left;white-space:normal;word-break:keep-all;vertical-align:top;padding:7px 10px">${body}</td>`;
+        return `<td style="text-align:left;white-space:normal;word-break:keep-all;vertical-align:top;padding:10px 12px">${body}</td>`;
       };
-      const th = (h, j) => `<th style="text-align:left;padding:7px 10px;white-space:${j === opts.dirCol ? "nowrap" : "normal"}${opts.tone && opts.tone[j] ? `;color:var(--${opts.tone[j]})` : ""}">${ui.esc(h)}</th>`;
+      const th = (h, j) => `<th style="text-align:left;padding:10px 12px;white-space:${j === opts.dirCol ? "nowrap" : "normal"}${opts.tone && opts.tone[j] ? `;color:var(--${opts.tone[j]})` : ""}">${ui.esc(h)}</th>`;
       return caption(n, title) +
-        `<div class="table-wrap small"><table><thead><tr>${head.map(th).join("")}</tr></thead>` +
+        `<div class="table-wrap"><table><thead><tr>${head.map(th).join("")}</tr></thead>` +
         `<tbody>${rows.map((r) => `<tr>${r.map(td).join("")}</tr>`).join("")}</tbody></table></div>`;
     }
 
@@ -179,6 +179,6 @@
       ["(g) 앞으로 볼 지표", table("표 4", "이 값이 바뀌면 판단이 바뀐다", ["지표", "지금 값", "바뀌면"], rowsOf("볼 지표"))],
     ];
     $("my-sections").innerHTML = sections.filter(([, html]) => html)
-      .map(([t, html]) => `<div><h3 style="margin:0 0 6px;font-size:14px">${ui.esc(t)}</h3>${html}</div>`).join("");
+      .map(([t, html]) => `<div><h3 style="margin:0 0 10px">${ui.esc(t)}</h3>${html}</div>`).join("");
   </script>
 </div>
