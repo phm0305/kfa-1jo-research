@@ -1,0 +1,41 @@
+{
+  "votes": [
+    {
+      "objection_id": "O-1",
+      "vote": "동의",
+      "reason": "(mock) 이의에 동의한다. 결론에 닿는 경로가 있다.",
+      "importance": "중"
+    },
+    {
+      "objection_id": "O-2",
+      "vote": "동의",
+      "reason": "(mock) 이의에 동의한다. 결론에 닿는 경로가 있다.",
+      "importance": "상"
+    },
+    {
+      "objection_id": "O-4",
+      "vote": "동의",
+      "reason": "(mock) 이의에 동의한다. 결론에 닿는 경로가 있다.",
+      "importance": "하"
+    },
+    {
+      "objection_id": "O-5",
+      "vote": "비동의",
+      "reason": "(mock) 이의에 동의하지 않는다. 리포트에 반박 근거가 있다.",
+      "importance": null
+    },
+    {
+      "objection_id": "O-6",
+      "vote": "동의",
+      "reason": "이의에 동의한다. 3쪽 경쟁사 증설 철회는 근거 자료 없이 단정한 것이다 (3쪽)",
+      "importance": "중"
+    },
+    {
+      "objection_id": "O-7",
+      "vote": "판단 불가",
+      "reason": "판단을 보류한다. 배당 성장의 품질 문제는 맞지만 목표주가는 PBR 기반이라 이 지적이 투자 결론에 닿는 경로가 약하다 (6쪽, 5쪽).",
+      "importance": null
+    }
+  ],
+  "extra_objection": null
+}

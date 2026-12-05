@@ -1,0 +1,41 @@
+{
+  "votes": [
+    {
+      "objection_id": "O-1",
+      "vote": "동의",
+      "reason": "(mock) 이의에 동의한다. 결론에 닿는 경로가 있다.",
+      "importance": "중"
+    },
+    {
+      "objection_id": "O-2",
+      "vote": "비동의",
+      "reason": "(mock) 이의에 동의하지 않는다. 리포트에 반박 근거가 있다.",
+      "importance": null
+    },
+    {
+      "objection_id": "O-4",
+      "vote": "동의",
+      "reason": "(mock) 이의에 동의한다. 결론에 닿는 경로가 있다.",
+      "importance": "하"
+    },
+    {
+      "objection_id": "O-5",
+      "vote": "비동의",
+      "reason": "(mock) 이의에 동의하지 않는다. 리포트에 반박 근거가 있다.",
+      "importance": null
+    },
+    {
+      "objection_id": "O-6",
+      "vote": "동의",
+      "reason": "이의에 동의한다. 3쪽 경쟁사 증설 철회는 근거 자료 없이 단정한 것이다 (3쪽)",
+      "importance": "중"
+    },
+    {
+      "objection_id": "O-7",
+      "vote": "판단 불가",
+      "reason": "판단을 보류한다. 일회성 배당이 섞인 점은 리포트 안에서 확인되지만, 그 비중이 '두 배'라는 결론을 뒤집을 만큼인지는 받은 자료로 판단할 수 없다 (6쪽).",
+      "importance": null
+    }
+  ],
+  "extra_objection": null
+}

@@ -1,0 +1,41 @@
+{
+  "votes": [
+    {
+      "objection_id": "O-1",
+      "vote": "동의",
+      "reason": "(mock) 이의에 동의한다. 결론에 닿는 경로가 있다.",
+      "importance": "중"
+    },
+    {
+      "objection_id": "O-2",
+      "vote": "동의",
+      "reason": "(mock) 이의에 동의한다. 결론에 닿는 경로가 있다.",
+      "importance": "상"
+    },
+    {
+      "objection_id": "O-4",
+      "vote": "판단 불가",
+      "reason": "(mock) 판단을 보류한다. 받은 자료로는 판단할 수 없다.",
+      "importance": null
+    },
+    {
+      "objection_id": "O-5",
+      "vote": "비동의",
+      "reason": "(mock) 이의에 동의하지 않는다. 리포트에 반박 근거가 있다.",
+      "importance": null
+    },
+    {
+      "objection_id": "O-6",
+      "vote": "동의",
+      "reason": "이의에 동의한다. 3쪽 경쟁사 증설 철회는 근거 자료 없이 단정한 것이다 (3쪽)",
+      "importance": "중"
+    },
+    {
+      "objection_id": "O-7",
+      "vote": "동의",
+      "reason": "이의에 동의한다. 6쪽 주석의 특별배당 20억 원은 옛 공장 부지 매각이익이 재원인 일회성 배당인데, 같은 쪽의 연평균 20.1%는 이를 포함한 배당총액으로 계산했다 (6쪽).",
+      "importance": "상"
+    }
+  ],
+  "extra_objection": null
+}
