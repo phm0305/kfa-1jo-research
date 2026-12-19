@@ -4,8 +4,9 @@
 
 [한국어 안내] 내 컴퓨터에서만 열리는 웹사이트예요. 고치지 않고 실행만 해요.
     첫 화면에서 종목코드와 연도를 넣고 "분석"을 누르면 수집, 파트별 작성, 센터장, 숫자 대조, 검증 순서로 진행 단계가 보여요.
-    "저장된 답 다시 쓰기"를 켜면 같은 종목·연도의 가장 최근 결과 폴더에 다시 돌려서, 질문이 같으면 Gemini를 부르지 않아요.
-    "검증기 mock"을 켜면 검증기가 Gemini 대신 가짜 답을 써요.
+    "개발용 설정"을 펼치면 두 칸이 있어요.
+    저장된 답 다시 쓰기(기본 켬): AI에게 보내는 질문이 지난번과 같으면 Gemini를 다시 부르지 않고 지난 답을 써요. 지시서나 데이터가 바뀌면 자동으로 새로 물어요.
+    검증기 mock(기본 끔): 검증기가 가짜 답을 써요. 화면 확인용이라 판정은 이 리포트와 상관없어요. 실제 결과를 볼 때는 꺼 주세요.
     지난 실행 목록을 누르면 Gemini를 쓰지 않고 그 결과를 바로 열어요. 결과는 runs/ 폴더에 생겨요.
 """
 
@@ -222,8 +223,12 @@ PAGE = """<!DOCTYPE html>
 <style>
 /*TEMPLATE_STYLE*/
 body.landing .search.start { position: relative; top: auto; left: auto; transform: none; margin: 96px auto 0; }
-.opts { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; color: var(--muted); }
-.opts label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.opts { margin-top: 12px; font-size: 14px; color: var(--muted); }
+.opts summary { cursor: pointer; width: fit-content; }
+.opts label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; margin-top: 10px; color: var(--text); }
+.opts .why { display: block; margin: 2px 0 0 24px; font-size: 13px; color: var(--muted); }
+.mock-on { align-self: center; white-space: nowrap; font-size: 13px; color: var(--hold); }
+.mock-on[hidden] { display: none; }
 .year { flex: 0 0 110px !important; }
 .steps { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 16px; }
 .steps .status.wait { color: var(--muted); }
@@ -246,11 +251,15 @@ body.landing .search.start { position: relative; top: auto; left: auto; transfor
       <input id="code" type="text" inputmode="numeric" placeholder="종목코드 (예: 004370)" aria-label="종목코드" autocomplete="off">
       <input id="year" class="year" type="text" inputmode="numeric" aria-label="연도" value="2025">
       <button class="btn" type="submit" id="go">분석</button>
+      <span class="mock-on status hold" id="mock-on" hidden>mock 켜짐</span>
     </div>
-    <div class="opts">
-      <label><input type="checkbox" id="reuse" checked> 저장된 답 다시 쓰기 (Gemini 아끼기)</label>
-      <label><input type="checkbox" id="mock"> 검증기 mock (Gemini 안 씀)</label>
-    </div>
+    <details class="opts">
+      <summary>개발용 설정</summary>
+      <label><input type="checkbox" id="reuse" checked> 저장된 답 다시 쓰기</label>
+      <span class="why">AI에게 보내는 질문이 지난번과 같으면 Gemini를 다시 부르지 않고 지난 답을 써요. 지시서나 데이터가 바뀌면 자동으로 새로 물어요.</span>
+      <label><input type="checkbox" id="mock"> 검증기 mock</label>
+      <span class="why">검증기가 가짜 답을 써요. 화면 확인용이라 판정은 이 리포트와 상관없어요. 실제 결과를 볼 때는 꺼 주세요.</span>
+    </details>
     <div class="steps" id="steps" aria-live="polite"></div>
     <div class="small muted" id="now" style="margin-top:8px"></div>
     <div class="search-error" id="error" role="alert"></div>
@@ -283,6 +292,7 @@ body.landing .search.start { position: relative; top: auto; left: auto; transfor
     $("error").innerHTML = (job.errors || []).map(esc).join("<br>");
     $("done").innerHTML = !job.running && job.url ? `<a class="btn" href="${esc(job.url)}">결과 보기</a>` : "";
     $("go").disabled = !!job.running;
+    $("mock-on").hidden = !job.mock;
   }
 
   function poll() {
