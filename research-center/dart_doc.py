@@ -240,12 +240,17 @@ def _region_rows(grid, unit, year, records):
     return rows, problems
 
 
+# A name cell is short: Nongshim's '제품, 상품, 기타' is 8 characters without spaces, while the description sentence
+# LG Chem and NAVER 2025 put in the header ('각 보고부문이 수익을 창출하는 제품과 용역의 유형에 대한 기술') is 28.
+NAME_CELL_MAX = 15
+
+
 def _product_axis(grid):
     """True when a label column or header names products, as Nongshim's '제품과 용역' column does. Without it a
     region table with regions as rows (HiteJinro 2025: 한국, 일본, 기타) would pass the sum checks as products."""
     header, data, first = _split(grid)
     labels = [c for r in data for c in r[:first - 1]] + [c for r in header for c in r]
-    return any("제품" in c or "품목" in c for c in labels)
+    return any(("제품" in c or "품목" in c) and len(_key(c)) <= NAME_CELL_MAX for c in labels)
 
 
 def _product_rows(grid, unit, year, records):

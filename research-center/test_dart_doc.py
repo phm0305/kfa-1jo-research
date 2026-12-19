@@ -181,3 +181,21 @@ def test_a_segment_table_with_a_text_row_is_flagged_instead_of_stopping_the_bund
     assert set(segments["상태"]) == {c.REVIEW}
     assert any("숫자가 아닌 칸이 있어 칸 합을 못 맞춤" in p for p in problems)
     assert failed[0]["제목"] == "연결 주석 영업부문 표 (당기, 품목)"
+
+
+def test_a_description_sentence_naming_products_does_not_make_a_segment_table_a_product_table(tmp_path):
+    # LG Chem 2025: business segments as columns, a header sentence mentions 제품
+    path = tmp_path / "doc.xml"
+    path.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<DOCUMENT><TABLE-GROUP ACLASS="{XBRL}NT_C_D871100">
+<TABLE><TR><TD>당기</TD><TD>(단위 : 원)</TD></TR></TABLE>
+<TABLE>
+<TR><TD></TD><TD></TD><TD>석유화학</TD><TD>첨단소재</TD><TD>합계</TD></TR>
+<TR><TD>각 보고부문이 수익을 창출하는 제품과 용역의 유형에 대한 기술</TD><TD></TD><TD>ABS, PC 등</TD><TD>양극재 등</TD><TD></TD></TR>
+<TR><TD>영업수익</TD><TD>영업수익</TD><TD>60,000,400</TD><TD>40,000,000</TD><TD>100,000,400</TD></TR>
+</TABLE>
+</TABLE-GROUP></DOCUMENT>""", encoding="utf-8")
+
+    segments, problems, failed = segment_sales(load_document(path), 2025, api_rows())
+
+    assert segments.empty and any("품목·제품별인지 확인 못 함" in p for p in problems)
