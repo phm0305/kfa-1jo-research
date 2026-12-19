@@ -96,11 +96,41 @@ def test_appending_prices_and_shares_keeps_every_existing_rid_and_source_number(
     assert set(after.shares["source_id"]) == {"S3"}
 
 
-def test_until_the_official_api_is_connected_prices_are_absent_with_their_reason():
+def fake_quotes(*items, total=None):
+    body = {"response": {"header": {"resultCode": "00"},
+                         "body": {"totalCount": len(items) if total is None else total, "items": {"item": list(items)}}}}
+    return type("Resp", (), {"text": "{", "json": lambda self: body})()
+
+
+def test_prices_come_from_the_official_api_by_exact_code_and_without_a_key_are_absent(monkeypatch):
+    quote = lambda day, code, close: {"basDt": day, "srtnCd": code, "clpr": close}
+    monkeypatch.setattr(m, "get_key", lambda name: "key")
+    monkeypatch.setattr(m, "http_get", lambda url, params: fake_quotes(
+        quote("20261120", "004370", "350,000"), quote("20261119", "004370", "345000"),
+        quote("20251230", "004370", "432500"), quote("20241230", "004370", "374000"),
+        quote("20261119", "1004370", "1")))
+
+    rows = m.price_records("004370", "농심", [2024, 2025], NOW)
+
+    # 11/20 10:00 is before the close, and 1004370 only matches likeSrtnCd's prefix search
+    assert rows[["항목", "값", "기준일", "출처 URL"]].values.tolist() == [
+        ["종가", 374000, "2024-12-30", m.PRICE_PAGE], ["종가", 432500, "2025-12-30", m.PRICE_PAGE],
+        ["종가", 345000, "2026-11-19", m.PRICE_PAGE]]
+    monkeypatch.setattr(m, "get_key", lambda name: None)
     sources, rows, reason = p.append_source(fake_bundle("004370", 2025, 2, "key").sources,
                                             lambda: m.price_records("004370", "농심", [2024, 2025], NOW))
+    assert rows.empty and len(sources) == 1 and reason == m.NO_PRICE
 
-    assert rows.empty and len(sources) == 1 and reason == "공식 API 연결 전, 주가 없음"
+
+def test_the_price_api_is_read_page_by_page(monkeypatch):
+    pages = []
+    monkeypatch.setattr(m, "PRICE_ROWS", 1)
+    monkeypatch.setattr(m, "http_get", lambda url, params: pages.append(params["pageNo"]) or fake_quotes(
+        {"basDt": f"2026111{params['pageNo']}", "srtnCd": "004370", "clpr": "1000"}, total=2))
+
+    closes = m.fetch_closes("004370", "20261101", "20261120", "key")
+
+    assert pages == [1, 2] and len(closes) == 2
 
 
 def run_with(bundle, tmp_path, monkeypatch):
@@ -139,9 +169,9 @@ def test_no_price_and_no_shares_leave_their_reasons_and_the_run_goes_on(tmp_path
 
     assert result.report is not None and not [s for s in result.status if s[1] == "❌"]
     verification = result.verification.read_text(encoding="utf-8")
-    assert "- [ ] 주가 없음, 밸류에이션 괴리율 계산 불가: 공식 API 연결 전, 주가 없음" in verification
+    assert "- [ ] 주가 없음, 밸류에이션 괴리율 계산 불가: " + m.NO_PRICE in verification
     assert "- [ ] 주식수 없음: DART 013" in verification
-    assert "현재 주가: 없음 (공식 API 연결 전, 주가 없음). 밸류에이션 괴리율 계산 불가" in result.report.read_text(encoding="utf-8")
+    assert f"현재 주가: 없음 ({m.NO_PRICE}). 밸류에이션 괴리율 계산 불가" in result.report.read_text(encoding="utf-8")
 
 
 def owner_rows(net_income=170132973883, equity=2830704457688, basic_eps=29342):

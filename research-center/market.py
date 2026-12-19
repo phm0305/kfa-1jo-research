@@ -1,9 +1,9 @@
-"""KFA study team 1: closing prices (official API not connected yet) and common share counts (DART) as shared-table rows.
+"""KFA study team 1: closing prices (FSC stock price API on data.go.kr) and common share counts (DART) as shared-table rows.
 
 Both are appended after the engine's numbering by pipeline.build_bundle, so no existing rid or S# moves.
 
 [한국어 안내] 이 파일은 고치지 않고 실행만 해요.
-    price_records()   공식 API 연결 전이라 지금은 항상 "주가 없음"을 남겨요
+    price_records()   공공데이터포털 금융위 주식시세 API에서 연말 종가와 최근 종가를 받아요. 키가 없거나 실패하면 "주가 없음"을 남겨요
     share_records()   사업보고서의 보통주 발행주식수, 자기주식수, 유통주식수를 받아요
     price_problem()   종가가 실행일보다 7일 넘게 오래됐는지 봐요
     owner_records()   지배주주순이익, 지배주주자본, 기본주당이익을 DART에서 받아요
@@ -14,11 +14,16 @@ from datetime import date, time
 
 import pandas as pd
 
-from collect import (DART_REPORT, DART_URL, NOT_APPLICABLE, REVIEW, CollectError, _dart_status, dart_corp, finalize,
-                     http_get, is_blank, to_number)
+from collect import (DART_REPORT, DART_URL, NOT_APPLICABLE, REVIEW, SAME_AS_DATE, CollectError, _dart_status,
+                     collect_table, dart_corp, finalize, get_key, http_get, is_blank, to_number)
 from engine import COMPUTED, METRIC_COLUMNS, with_ids
 
-NO_PRICE = "공식 API 연결 전, 주가 없음"
+NO_PRICE = "DATA_GO_KR_KEY가 없어 주가 없음"
+# The V1 path (.../GetStockSecuritiesInfoService/getStockPriceInfo) answered NO_OPENAPI_SERVICE_ERROR on 2026-12-19.
+PRICE_URL = "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2"
+PRICE_SOURCE = "금융위원회 주식시세정보 API (공공데이터포털)"
+PRICE_PAGE = "https://www.data.go.kr/data/15094808/openapi.do"
+PRICE_ROWS = 1000
 SHARES_SOURCE = "DART 주식총수 현황 API"
 SHARES_ITEMS = ("발행주식수(보통주)", "자기주식수(보통주)", "유통주식수(보통주)")
 # Same value as the rule in prompts/valuation.md (4-1 현재 주가).
@@ -49,10 +54,47 @@ def pick_closes(prices, years, now):
     return settled.loc[picked]
 
 
+# Ported from verifier/maesu-objection/tribunal/external/datagokr.py (fetch)
+def fetch_closes(stock_code, begin, end, key):
+    """Daily closes from begin to end (YYYYMMDD) as a date-indexed table, only rows whose code is exactly stock_code."""
+    out, page = {}, 1
+    while True:
+        resp = http_get(PRICE_URL, {"serviceKey": key, "resultType": "json", "numOfRows": PRICE_ROWS, "pageNo": page,
+                                    "likeSrtnCd": stock_code, "beginBasDt": begin, "endBasDt": end})
+        # Key errors come back as an XML notice, not JSON.
+        if not resp.text.lstrip().startswith("{"):
+            notice = "SERVICE_KEY_IS_NOT_REGISTERED" if "SERVICE_KEY" in resp.text else resp.text[:80]
+            raise CollectError(f"공공데이터포털 안내: {notice} (키 승인 직후면 1~2시간 뒤 다시)")
+        res = resp.json().get("response") or {}
+        head = res.get("header") or {}
+        if str(head.get("resultCode", "00")) not in ("00", "0"):
+            raise CollectError(f"공공데이터포털 오류: {str(head.get('resultMsg', ''))[:60]}")
+        body = res.get("body") or {}
+        items = (body.get("items") or {}).get("item") or []
+        if isinstance(items, dict):
+            items = [items]
+        for it in items:
+            close, problem = to_number(it.get("clpr"))
+            if str(it.get("srtnCd", "")).zfill(6) == stock_code and not problem and close:
+                out[str(it.get("basDt"))] = close
+        if page * PRICE_ROWS >= int(body.get("totalCount") or 0) or not items:
+            break
+        page += 1
+    return pd.DataFrame({"Close": list(out.values())}, index=pd.to_datetime(list(out), format="%Y%m%d")).sort_index()
+
+
 def price_records(stock_code, stock_name, years, now):
-    """Closing prices as shared-table rows. Not connected yet, so it always raises and the run goes on without a price.
-    The only planned source is the official FSC stock price API (data.go.kr), see docs/traps.md."""
-    raise CollectError(NO_PRICE)
+    """Each finished year's last close and the latest settled close as shared-table rows (pick_closes rules).
+    Without a key, or when the API fails, it raises and the run goes on without a price."""
+    key = get_key("DATA_GO_KR_KEY")
+    if not key:
+        raise CollectError(NO_PRICE)
+    closes = fetch_closes(stock_code, f"{min(years)}1201", now.strftime("%Y%m%d"), key)
+    if closes.empty:
+        raise CollectError(f"공공데이터포털에 {stock_code} 종가가 없어요")
+    return collect_table(pick_closes(closes, years, now), {"Close": ("종가", "원")}, level=1, source=PRICE_SOURCE,
+                         source_url=PRICE_PAGE, reliability="상", basis=NOT_APPLICABLE, disclosed=SAME_AS_DATE,
+                         stock_code=stock_code, stock_name=stock_name)
 
 
 def current_price(prices):
@@ -139,8 +181,8 @@ def _one(table, item, base_date=None):
 def valuation_metrics(records, prices, shares, stale, year, first_number, missing_note=""):
     """EPS, BPS (parent owners' share over outstanding common shares, as prompts/valuation.md defines them),
     market cap (close x issued common shares), PER and PBR, as engine metric rows numbered from first_number.
-    A metric without a usable input keeps no value and says why; a stale close blocks only the price-based three.
-    Inputs that are flagged but have a value still give a value, marked 확인 필요 so a claim citing it is not passed."""
+    A metric without a usable input keeps no value and says why, as engine metrics do: a missing, flagged (확인 필요)
+    or non-positive input, and for the price-based three a stale close."""
     base = f"{year}-12-31"
     ni, equity = _one(records, "지배주주순이익(연간)", base), _one(records, "지배주주자본", base)
     issued, outstanding = _one(shares, SHARES_ITEMS[0]), _one(shares, SHARES_ITEMS[2])
@@ -173,10 +215,10 @@ def valuation_metrics(records, prices, shares, stale, year, first_number, missin
             reasons.append(f"주가 검증 실패: 종가가 {STALE_DAYS}일 넘게 오래됨")
         reasons += [f"{label}이(가) 0 이하라 {name} 보류" for label in positive
                     if label not in missing and float(inputs[label]["값"]) <= 0]
-        value = None if reasons else float(compute({k: float(r["값"]) for k, r in inputs.items()}))
         flagged = [row["항목"] for row in found if row["상태"] == REVIEW]
         if flagged:
             reasons.append(f"입력 줄이 확인 필요: {', '.join(flagged)}")
+        value = None if reasons else float(compute({k: float(r["값"]) for k, r in inputs.items()}))
         out.append({"metric_id": f"M{n}", "지표": name, "값": value, "단위": unit, "계산식": formula,
                     "입력 rid": [row["rid"] for row in found],
                     "source_id": sorted({row["source_id"] for row in found}, key=lambda s: int(s[1:])),
