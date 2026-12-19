@@ -225,8 +225,10 @@ PAGE = """<!DOCTYPE html>
 body.landing .search.start { position: relative; top: auto; left: auto; transform: none; margin: 96px auto 0; }
 .opts { margin-top: 12px; font-size: 14px; color: var(--muted); }
 .opts summary { cursor: pointer; width: fit-content; }
-.opts label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; margin-top: 10px; color: var(--text); }
-.opts .why { display: block; margin: 2px 0 0 24px; font-size: 13px; color: var(--muted); }
+.opts label { display: flex; justify-content: flex-start; gap: 8px; align-items: center; cursor: pointer; margin-top: 10px; color: var(--text); }
+/* the template's .search input rule (flex: 1, padding) is for text boxes and stretched the checkboxes across the row */
+body.landing .search .opts input[type="checkbox"] { flex: none; width: auto; margin: 0; padding: 0; }
+.opts .why { display: block; margin: 2px 0 0 22px; font-size: 13px; color: var(--muted); }
 .mock-on { align-self: center; white-space: nowrap; font-size: 13px; color: var(--hold); }
 .mock-on[hidden] { display: none; }
 .year { flex: 0 0 110px !important; }
@@ -251,7 +253,7 @@ body.landing .search.start { position: relative; top: auto; left: auto; transfor
       <input id="code" type="text" inputmode="numeric" placeholder="종목코드 (예: 004370)" aria-label="종목코드" autocomplete="off">
       <input id="year" class="year" type="text" inputmode="numeric" aria-label="연도" value="2025">
       <button class="btn" type="submit" id="go">분석</button>
-      <span class="mock-on status hold" id="mock-on" hidden>mock 켜짐</span>
+      <span class="mock-on status hold" id="mock-on" hidden></span>
     </div>
     <details class="opts">
       <summary>개발용 설정</summary>
@@ -293,6 +295,7 @@ body.landing .search.start { position: relative; top: auto; left: auto; transfor
     $("done").innerHTML = !job.running && job.url ? `<a class="btn" href="${esc(job.url)}">결과 보기</a>` : "";
     $("go").disabled = !!job.running;
     $("mock-on").hidden = !job.mock;
+    $("mock-on").textContent = job.running ? "mock으로 실행 중" : "마지막 실행: mock";
   }
 
   function poll() {
