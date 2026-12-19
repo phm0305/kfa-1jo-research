@@ -453,3 +453,14 @@ def test_a_number_cited_with_an_excerpt_gets_the_filing_table_row_and_the_neares
 
     assert [e[0] for e in linked[0]["근거"]] == ["r2023", "r2024", "r2025"]
     assert linked[1]["근거"][0][0] == "" and "연도가 없음" in why[("C-2", 0)]
+
+
+def test_overseas_share_adds_every_region_but_home_and_adjustments_and_is_blank_without_the_region_table():
+    seg = pd.DataFrame([{"rid": f"r{n}", "항목": f"지역 외부매출({n})", "값": v, "기준일": "2025-12-31", "상태": "형식 통과",
+                         "source_id": "S5"} for n, v in (("한국", 70), ("미국", 20), ("중국", 10), ("조정ㆍ제거", 0), ("지역합계", 100))])
+
+    got = p.overseas_share_metrics(seg, [2024, 2025], 15)
+
+    assert list(got["metric_id"]) == ["M15", "M16"]
+    assert got.iloc[1]["값"] == 30 and got.iloc[1]["입력 rid"] == ["r미국", "r중국", "r지역합계"]
+    assert pd.isna(got.iloc[0]["값"]) and got.iloc[0]["이유"] == "연결 영업부문 지역 표가 묶음에 없음"
