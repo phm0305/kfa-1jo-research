@@ -10,6 +10,7 @@ research-center/ on sys.path. Member-facing messages are Korean on purpose.
     run()           지시서 6개로 파트 → 센터장 → 숫자 대조 → 품질 점검 → 반대신문을 끝까지 돌려 리포트와 검증 기록지를 만들어요
 """
 
+import difflib
 import json
 import re
 import shutil
@@ -44,6 +45,9 @@ DAILY_LIMIT = 20
 # shortcut: the quota day starts at midnight US Pacific = 17:00 KST in winter; it is 16:00 KST from March to early November.
 QUOTA_DAY_START_HOUR = 17
 PART_NAMES = ("industry", "company", "valuation")
+# app.py reads these line prefixes from the run's output; keep them in step with its STAGES.
+STAGE_START, STAGE_END = "▶ 단계 시작:", "■ 단계 끝:"
+OWNER_SIMILARITY = 0.9
 # Parts whose question carries the close and the metrics built on it. A close changes every trading day, so any other
 # part given it would be asked again daily; center gets no data block, only the parts' text.
 PRICE_PARTS = ("valuation",)
@@ -261,6 +265,16 @@ def main_product_line(bundle):
     if not name:
         return f"주력 품목: 없음 ({why})"
     return f"주력 품목: {name} (II-4 매출실적 표 합계 줄 중 {bundle.year}년 매출이 가장 큰 품목, 코드가 고름)"
+
+
+def _begin(caller, stage):
+    """Print the line app.py reads to show progress; returns the call counts at the start of the stage."""
+    print(f"{STAGE_START} {stage}", flush=True)
+    return caller.calls, caller.reused
+
+
+def _end(caller, stage, started):
+    print(f"{STAGE_END} {stage} (새로 부름 {caller.calls - started[0]}번, 다시 씀 {caller.reused - started[1]}번)", flush=True)
 
 
 def _write_json(path, data):
@@ -573,7 +587,14 @@ def _write(caller, spec, rnd, prompt, bad):
 
 def _owner(claim_text, texts):
     sentence = _norm(claim_text)
-    return next((name for name, text in texts.items() if sentence and sentence in _norm(text)), "알 수 없음")
+    exact = next((name for name, text in texts.items() if sentence and sentence in _norm(text)), None)
+    if exact or not sentence:
+        return exact or "알 수 없음"
+    # The extractor sometimes rewrites a word while copying a sentence (면류 -> 라면 gave 0.99 on 2026-12-19),
+    # so a sentence of one text at least OWNER_SIMILARITY alike still names its owner.
+    score, name = max((difflib.SequenceMatcher(None, sentence, _norm(piece)).ratio(), name)
+                      for name, text in texts.items() for piece in re.split(r"\n|(?<=다\.)", text) if piece.strip())
+    return name if score >= OWNER_SIMILARITY else "알 수 없음"
 
 
 def _count_numbers(text):
@@ -696,17 +717,17 @@ def fragment_line(fragments):
     return ", ".join(f"{n}: {fragments[n].as_posix() if n in fragments else '기본'}" for n in (*PART_NAMES, "center"))
 
 
-def new_run_dir(runs_root, stock_code, year, now):
-    """A fresh folder runs_root/<stock>_<year>_<MMDD_HHMM>, seeded with the first-round (r0) answers and records of
-    the most recent earlier folder for the same stock and year, so an unchanged question is not asked again.
-    Later rounds are not copied: render_html takes the highest round in a folder, so a stale r1 would win."""
+def new_run_dir(runs_root, stock_code, year, now, seed=True):
+    """A fresh folder runs_root/<stock>_<year>_<MMDD_HHMM>, seeded (unless seed is False) with the first-round (r0)
+    answers and records of the most recent earlier folder for the same stock and year, so an unchanged question is
+    not asked again. Later rounds are not copied: render_html takes the highest round in a folder, so a stale r1 would win."""
     runs_root = Path(runs_root)
     run_dir = runs_root / f"{stock_code}_{year}_{now:%m%d_%H%M}"
     if run_dir.exists():
         return run_dir
     earlier = [d for d in runs_root.glob(f"{stock_code}_{year}_*") if d.is_dir()]
     run_dir.mkdir(parents=True)
-    if earlier:
+    if earlier and seed:
         for path in max(earlier, key=lambda d: d.stat().st_mtime).glob("*_r0*.json"):
             shutil.copy2(path, run_dir / path.name)
     return run_dir
@@ -735,6 +756,7 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
         stage = "호출 예산"
         _check_budget(quota_dirs, max_qa_rounds)
         stage = "데이터 묶음"
+        started = _begin(caller, stage)
         n_years = max([2, *(specs[n].scope.years for n in PART_NAMES if specs[n].scope)])
         plain = bundle = build_bundle(stock_code, year, n_years, dart_key)
         mine = dummy_data[0] if dummy_data else None
@@ -758,6 +780,7 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
         caller.status.append(("주식수", "⚠" if bundle.shares.empty else "✅", shares_line(bundle)))
         if eps_line(bundle):
             caller.status.append(("EPS 대조", "ℹ", eps_line(bundle)))
+        _end(caller, stage, started)
         all_records = all_rows(bundle)
         # Every other part is asked from the bundle as it was before the dummy rows, so its question cannot change.
         base = {n: part_question(n, specs[n], bundle) + dummy.block(bundle) if n == mine else part_question(n, specs[n], plain)
@@ -765,27 +788,34 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
         notes = {}
         for rnd in range(max_qa_rounds + 1):
             stage = f"파트 (바퀴 {rnd})"
+            started = _begin(caller, stage)
             for n in PART_NAMES:
                 prompt = base[n]
                 if notes.get(n):
                     prompt += f"\n\n[이전 답]\n{_plain(state['answers'][n])}\n\n[고칠 점]\n" + "\n".join(f"- {x}" for x in notes[n])
                 state["answers"][n] = _write(caller, specs[n], rnd, prompt, state["bad_format"])
+            _end(caller, stage, started)
             stage = f"센터장 (바퀴 {rnd})"
+            started = _begin(caller, stage)
             parts_text = "\n\n".join(f"[파트 글: {specs[n].part}]\n{_plain(state['answers'][n])}" for n in PART_NAMES)
             prompt = (f"{_fill(specs['center'].body, bundle)}\n\n{CENTER_RULES}\n\n[쓸 칸]\n{_slots(specs['center'])}"
                       f"\n\n{parts_text}") + (dummy.block(bundle) if mine == "center" else "")
             if notes.get("center"):
                 prompt += f"\n\n[이전 답]\n{_plain(state['answers']['center'])}\n\n[고칠 점]\n" + "\n".join(f"- {x}" for x in notes["center"])
             state["answers"]["center"] = _write(caller, specs["center"], rnd, prompt, state["bad_format"])
+            _end(caller, stage, started)
             stage = f"숫자 대조 (바퀴 {rnd})"
+            started = _begin(caller, stage)
             texts = {n: _plain(state["answers"][n]) for n in (*PART_NAMES, "center")}
             claims, state["owners"], state["missed"] = _extract_claims(caller, rnd, texts, all_records, bundle.metrics)
             state["checked"] = check_claims(claims, bundle.metrics, all_records)
             _write_json(run_dir / "claims.json", [{**c, "파트": state["owners"].get(c["claim_id"], "알 수 없음")} for c in claims])
             render_check(state["checked"], bundle.metrics, bundle.sources, run_dir / f"check_r{rnd}.md")
+            _end(caller, stage, started)
             if rnd == max_qa_rounds:
                 break
             stage = f"품질 점검 (바퀴 {rnd})"
+            started = _begin(caller, stage)
             draft = render_report(specs, state["answers"], bundle, run_dir / f"report_r{rnd}.md",
                                   state["bad_format"]).read_text(encoding="utf-8")
             check_md = (run_dir / f"check_r{rnd}.md").read_text(encoding="utf-8")
@@ -798,15 +828,18 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
                 notes.setdefault(state["owners"].get(row["claim_id"]), []).append(
                     f"숫자 대조 FIX: '{row['문장']}'의 {row['적은 숫자']} {row['적은 단위']} → {row['이유']}")
             notes.pop("알 수 없음", None)
+            _end(caller, stage, started)
             if not notes:
                 break
         stage = "반대신문"
+        started = _begin(caller, stage)
         report = render_report(specs, state["answers"], bundle, run_dir / "report.md", state["bad_format"])
         engine_numbers = (f"[지표 표]\n{_csv(bundle.metrics[['metric_id', '지표', '기준일', '값', '단위']])}\n\n"
                           f"[공통 표]\n{_csv(all_records[['rid', '항목', '값', '단위', '기준일', '상태']])}")
         prompt = (f"{_fill(specs['cross_exam'].body, bundle)}\n\n{CROSS_RULES}\n\n[최종 리포트]\n"
                   f"{report.read_text(encoding='utf-8')}\n\n[엔진 숫자]\n{engine_numbers}")
         state["cross"] = _read_json(caller.ask("cross_exam", 0, prompt))
+        _end(caller, stage, started)
     except (CollectError, SkipStep) as err:
         caller.status.append((stage, "❌", str(err)))
         verification = render_verification(caller, state, bundle, run_dir / "verification.md") if run_dir.exists() else None

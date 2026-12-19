@@ -23,7 +23,8 @@ def run_folder(tmp_path, opinion="확인 필요"):
             "verification": {"claims": [{"claim": "[추세] 개선", "status": "hold", "note": "근거 없음"},
                                         {"claim": "매출", "status": "pass", "note": ""}]}}
     (tmp_path / "report.html").write_text(
-        f'<script type="application/json" id="report-data">{json.dumps(data, ensure_ascii=False)}</script>', encoding="utf-8")
+        f'<script type="application/json" id="report-data">{json.dumps(data, ensure_ascii=False)}</script>'
+        '<script type="application/json" id="verifier-data">null</script>', encoding="utf-8")
     rows = [{"rid": RID, "항목": "매출액(연간)", "값": 3514315500097, "단위": "원", "기준": "연결", "기준일": "2025-12-31",
              "source_id": "S3"},
             {"rid": PRICE, "항목": "종가", "값": 344500, "단위": "원", "기준": "해당 없음", "기준일": "2026-12-17",
@@ -37,7 +38,8 @@ def run_folder(tmp_path, opinion="확인 필요"):
     claims = [{"claim_id": "C-1", "문장": "매출 3.5조", "근거": [[RID.rsplit("|", 1)[0], "3,514,315,500,097", "원"]],
                "파트": "company"},
               {"claim_id": "C-2", "문장": "주가 344,500원", "근거": [[PRICE, "344500", "원"], ["M6", "2.1", "조원"]],
-               "파트": "center"}]
+               "파트": "center"},
+              {"claim_id": "C-3", "문장": "근거 없는 숫자 1원", "근거": [["", "1", "원"]], "파트": "center"}]
     (tmp_path / "claims.json").write_text(json.dumps(claims, ensure_ascii=False), encoding="utf-8")
     (tmp_path / "center_r1_기록.json").write_text(json.dumps({"호출 시각": "2026-12-19 22:10"}), encoding="utf-8")
     return tmp_path
@@ -73,7 +75,7 @@ def test_results_group_by_part_map_counter_ids_back_and_flag_opinion_objections(
                  {"objection_id": "O-1", "claim_id": "C-1", "text": "매출 기준이 다르다. 연결과 별도를 섞었다.",
                   "counter_ids": ["R-1"]},
                  {"objection_id": "O-2", "claim_id": None, "text": "투자의견 근거가 없다.", "counter_ids": []}]},
-             "judge.json": {"objection_rulings": [{"objection_id": "O-2", "fix_part": "센터장"}]}}
+             "judge.json": {"objection_rulings": []}}
     for name, body in files.items():
         (out / name).write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
 
@@ -85,15 +87,17 @@ def test_results_group_by_part_map_counter_ids_back_and_flag_opinion_objections(
     assert parts["기업·재무"]["C-1"]["이의"] == [{"objection_id": "O-1", "판정": "수정", "이의": "매출 기준이 다르다.",
                                              "투자의견 겨냥": False, "반박 근거 rid": [RID]}]
     assert parts["센터장"]["C-2"]["판정"] == "유지"
-    assert parts["센터장"][""]["이의"][0]["투자의견 겨냥"] is True
+    # an objection on no claim, whose judge ruling names no part, sits in the last row
+    assert parts[v.WHOLE][""]["이의"][0]["투자의견 겨냥"] is True and result["파트"][-1]["파트"] == v.WHOLE
+    assert parts["기업·재무"]["C-1"]["문장"] == "매출 3.5조" and [p["근거 id 빈칸 수"] for p in result["파트"]] == [0, 1, 0]
 
 
-def test_saved_verifier_answers_are_kept_for_the_same_report_and_dropped_for_a_changed_one(tmp_path, monkeypatch):
+def test_saved_verifier_answers_are_kept_only_for_the_same_report_and_model(tmp_path, monkeypatch):
     import tribunal.runner
     run_dir = run_folder(tmp_path)
-    monkeypatch.setattr(v, "settings", lambda: {"jurors": 3})
+    monkeypatch.setattr(v, "settings", lambda: {"jurors": 3, "providers": {"gemini": {"model": "gemini-3.5-flash"}}})
     monkeypatch.setattr(tribunal.runner, "run", lambda *args, **kwargs: None)
-    monkeypatch.setattr(v, "summary_by_part", lambda run_dir: None)
+    monkeypatch.setattr(v, "summary_by_part", lambda run_dir, model: None)
     steps = run_dir / v.OUT / "steps"
 
     v.verify(run_dir, mock=False)
@@ -102,6 +106,17 @@ def test_saved_verifier_answers_are_kept_for_the_same_report_and_dropped_for_a_c
     (run_dir / v.OUT / "evaluation.json").write_text("{}", encoding="utf-8")
     v.verify(run_dir, mock=False)
     assert (steps / "prosecutor.json").exists() and not (run_dir / v.OUT / "evaluation.json").exists()
+    v.verify(run_dir, mock=False, model="gemini-3.7-flash")
+    assert not steps.exists()
+    steps.mkdir()
+    (steps / "prosecutor.json").write_text("{}", encoding="utf-8")
+    # a mock run in between keeps both the answers and the record of which model wrote them
+    v.verify(run_dir, mock=True)
+    assert (steps / "prosecutor.json").exists()
+    v.verify(run_dir, mock=False)
+    assert not steps.exists()
+    steps.mkdir()
+    (steps / "prosecutor.json").write_text("{}", encoding="utf-8")
 
     claims = json.loads((run_dir / "claims.json").read_text(encoding="utf-8"))
     claims[0]["문장"] = "고친 문장"

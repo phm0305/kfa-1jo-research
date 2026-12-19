@@ -423,3 +423,12 @@ def test_the_company_block_names_the_industry_or_says_the_table_does_not_have_it
 
     missing = dataclasses.replace(named, industry_code="26110", industry_name="", industry_name_problem="분류표에 없음")
     assert "업종코드(KSIC),26110,S2,,S3,분류표에 없음\n(업종명 없음: 분류표에 없음)" in p.bundle_text(missing)
+
+
+def test_a_claim_belongs_to_the_text_that_has_its_sentence_even_with_one_word_rewritten():
+    texts = {"industry": "업종 개요입니다.\n국내 면류 및 스낵 산업은 내수소비형 성숙 산업으로 인구 감소에 따른 양적 성장이 둔화되고 있습니다.",
+             "company": "농심의 2025년 매출액은 3조 5,143억원입니다."}
+
+    assert p._owner("농심의 2025년 매출액은 3조 5,143억원입니다.", texts) == "company"
+    assert p._owner("국내 라면 및 스낵 산업은 내수소비형 성숙 산업으로 인구 감소에 따른 양적 성장이 둔화되고 있습니다.", texts) == "industry"
+    assert p._owner("영업이익률은 5.2%로 개선되었습니다.", texts) == "알 수 없음"

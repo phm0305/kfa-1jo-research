@@ -189,6 +189,14 @@ td.down { color: var(--down); }
 .status.hold { color: var(--hold); }
 .status.reject { color: var(--down); }
 .verify-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.notice { padding: 12px 16px; border-radius: 14px; border: 1px solid var(--hold); color: var(--hold); background: rgba(242, 196, 109, 0.1); font-weight: 600; margin-bottom: 12px; }
+.notice.bad { border-color: var(--down); color: var(--down); background: rgba(255, 125, 125, 0.1); }
+.notice { overflow-wrap: anywhere; }
+/* a grid 1fr column never shrinks below its content, so one wide table pushed the whole report past the screen */
+.workspace > main { min-width: 0; }
+.tribunal { table-layout: fixed; }
+.tribunal th, .tribunal td, .tribunal td.nowrap { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.instant, .instant * { transition: none !important; }
 .flow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .flow span.step { padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.2); color: var(--text); }
 .verify th { text-align: left; }
@@ -232,6 +240,7 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
     <div class="tabs glass" role="tablist" aria-label="산출물">
       <button type="button" role="tab" id="tab-report" aria-selected="true">리서치 리포트</button>
       <button type="button" role="tab" id="tab-verify" aria-selected="false">검증 기록지</button>
+      <button type="button" role="tab" id="tab-tribunal" aria-selected="false" hidden>검증 결과</button>
     </div>
   </header>
 
@@ -361,6 +370,13 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
           </div>
         </section>
       </div>
+
+      <div id="view-tribunal" hidden>
+        <section class="panel glass" aria-labelledby="h-tribunal">
+          <div class="panel-head"><h2 id="h-tribunal">검증 결과</h2></div>
+          <div id="tribunal-body"></div>
+        </section>
+      </div>
     </main>
   </div>
 </div>
@@ -461,6 +477,9 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
     { "id": "S4", "name": "개인 블로그 글 (예시)", "as_of": "2026-10-02" }
   ]
 }
+</script>
+<script type="application/json" id="verifier-data">
+null
 </script>
 <script type="application/json" id="report-fragments">
 {}
@@ -739,10 +758,10 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
 
   function setView(view) {
     state.view = view;
-    $("tab-report").setAttribute("aria-selected", String(view === "report"));
-    $("tab-verify").setAttribute("aria-selected", String(view === "verify"));
-    $("view-report").hidden = view !== "report";
-    $("view-verify").hidden = view !== "verify";
+    ["report", "verify", "tribunal"].forEach((v) => {
+      $("tab-" + v).setAttribute("aria-selected", String(view === v));
+      $("view-" + v).hidden = view !== v;
+    });
     renderRail();
     renderVerifyTable();
   }
@@ -777,13 +796,67 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
   });
   $("tab-report").addEventListener("click", () => setView("report"));
   $("tab-verify").addEventListener("click", () => setView("verify"));
+  $("tab-tribunal").addEventListener("click", () => setView("tribunal"));
+  renderTribunal();
+
+  // verify.py fills verifier-data after a verifier run; null (any run without one) keeps the tab hidden.
+  function renderTribunal() {
+    const t = JSON.parse($("verifier-data").textContent);
+    if (!t) return;
+    $("tab-tribunal").hidden = false;
+    if (t["오류"]) {
+      $("tribunal-body").innerHTML = `<div class="notice bad">검증을 끝내지 못했어요: ${esc(t["오류"])}</div>`;
+      return;
+    }
+    const tone = { "수정": "reject", "확인 필요": "hold", "유지": "pass" };
+    const verdict = (v) => v ? `<span class="status ${tone[v] || "hold"}">${esc(v)}</span>` : '<span class="muted">해당 없음</span>';
+    const claims = t["파트"].flatMap((p) => p["주장"].map((c) => ({ ...c, part: p["파트"] })));
+    const objections = claims.flatMap((c) => c["이의"]);
+    const count = (list, key, value) => list.filter((c) => c[key] === value).length;
+    const tiles = [["리포트 판정", esc(t["리포트 판정"])], ["사용 모델", esc(t["사용 모델"] || "기록 없음")],
+                   ["이의", `${objections.length}건`], ["투자의견 겨냥 이의", `${count(objections, "투자의견 겨냥", true)}건`]];
+    $("tribunal-body").innerHTML =
+      (t["투자의견 가정"] ? `<div class="notice">⚠ ${esc(t["투자의견 가정"])}</div>` : "") +
+      (t.mock ? `<div class="notice">검증기 mock 결과예요. 이의와 판정은 가짜 답이라 이 리포트와 상관없어요.</div>` : "") +
+      `<div class="verify-tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v num">${v}</div></div>`).join("")}</div>` +
+      `<div class="table-wrap"><table class="verify tribunal"><colgroup><col style="width:16%"><col span="4"><col style="width:16%"><col span="3"></colgroup>` +
+      `<thead><tr><th>파트</th><th>주장</th><th>일치</th><th>불일치</th><th>검증 불가</th>` +
+      `<th>판정 수정/유지/확인</th><th>이의</th><th>투자의견 겨냥</th><th>근거 id 빈칸</th></tr></thead><tbody>` +
+      t["파트"].map((p) => {
+        const cs = p["주장"].filter((c) => c.claim_id), os = p["주장"].flatMap((c) => c["이의"]);
+        return `<tr><td class="nowrap">${esc(p["파트"])}</td><td class="num">${cs.length}</td>` +
+          ["일치", "불일치", "검증 불가"].map((b) => `<td class="num">${count(cs, "근거 대조", b)}</td>`).join("") +
+          `<td class="num nowrap">${["수정", "유지", "확인 필요"].map((v) => count(cs, "판정", v)).join(" / ")}</td>` +
+          `<td class="num">${os.length}</td><td class="num">${count(os, "투자의견 겨냥", true)}</td><td class="num">${p["근거 id 빈칸 수"]}</td></tr>`;
+      }).join("") + `</tbody></table></div>` +
+      `<div class="table-wrap"><table class="verify tribunal"><colgroup><col style="width:11%"><col style="width:35%"><col style="width:11%">` +
+      `<col style="width:10%"><col style="width:33%"></colgroup><thead><tr><th>파트</th><th>주장</th><th>근거</th><th>판정</th><th>이의</th></tr></thead><tbody>` +
+      claims.map((c) => `<tr><td class="nowrap">${esc(c.part)}</td><td><span class="muted num">${esc(c.claim_id)}</span> ${esc(c["문장"])}</td>` +
+        `<td class="nowrap">${esc(c["근거 대조"] || "")}${c["근거 id 빈칸"] ? `<span class="small muted" style="display:block">id 빈칸 ${c["근거 id 빈칸"]}</span>` : ""}</td>` +
+        `<td class="nowrap">${verdict(c["판정"])}</td><td>${c["이의"].map((o) =>
+          `<div>${verdict(o["판정"])} ${o["투자의견 겨냥"] ? '<span class="pill hold">투자의견 겨냥</span> ' : ""}${esc(o["이의"])}` +
+          (o["반박 근거 rid"].length ? `<span class="small muted" style="display:block">반박 근거: ${o["반박 근거 rid"].map(esc).join(", ")}</span>` : "") + `</div>`).join("")
+          || '<span class="muted">없음</span>'}</td></tr>`).join("") + `</tbody></table></div>`;
+  }
 
   const input = $("ticker-input");
   const err = $("search-error");
   input.addEventListener("input", () => { err.textContent = ""; });
   $("try-example").addEventListener("click", () => { input.value = data.meta.name; submit(); });
   $("search-form").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+  // Opened from app.py (/runs/...): the report shows at once, and the brand and the search box lead to the app's
+  // first screen, which starts runs; this page's own search can only show this report.
+  const IN_APP = location.pathname.startsWith("/runs/");
+  if (IN_APP) {
+    document.body.classList.add("instant");
+    document.body.classList.remove("landing");
+    input.placeholder = "새 종목은 첫 화면에서";
+    setView("report");
+    showPanel("summary");
+    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("instant")));
+  }
   $("brand").addEventListener("click", () => {
+    if (IN_APP) { location.href = "/"; return; }
     document.body.classList.add("landing");
     input.value = "";
     err.textContent = "";
@@ -791,6 +864,7 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
   });
 
   function submit() {
+    if (IN_APP) { location.href = "/"; return; }
     const q = input.value.trim();
     if (!q) { err.textContent = "종목명이나 종목코드를 입력하세요."; return; }
     if (q !== data.meta.ticker && q !== data.meta.name) {
