@@ -7,7 +7,7 @@ Run from the repo root: py -B -m pytest research-center/test_dart_doc.py -q
 import pandas as pd
 
 import collect as c
-from dart_doc import NO_TABLE, NOT_IN_TABLE, excerpts, fact_tables, industry_name, load_document, segment_sales
+from dart_doc import NO_TABLE, NOT_IN_TABLE, excerpts, fact_tables, industry_name, is_total_row, load_document, segment_sales
 
 URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260311000001"
 
@@ -199,3 +199,7 @@ def test_a_description_sentence_naming_products_does_not_make_a_segment_table_a_
     segments, problems, failed = segment_sales(load_document(path), 2025, api_rows())
 
     assert segments.empty and any("품목·제품별인지 확인 못 함" in p for p in problems)
+
+
+def test_the_ii4_total_row_is_named_with_총계_or_written_합_계():
+    assert [is_total_row(n) for n in ("매출총계", "합 계", "합계", "소계", "라면")] == [True, True, True, False, False]

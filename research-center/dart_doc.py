@@ -264,6 +264,12 @@ def _product_rows(grid, unit, year, records):
     return rows, problems
 
 
+def is_total_row(product):
+    """The II-4 row the table is checked against: Nongshim names it 매출총계, LG Chem and SK hynix 합 계."""
+    key = _key(product)
+    return "총계" in key or key == "합계"
+
+
 def _business_sales_rows(grid, unit, year, records):
     """II-4 sales table: columns are fiscal periods newest first, so column i is `year - i`."""
     header, data, first = _split(grid)
@@ -274,8 +280,8 @@ def _business_sales_rows(grid, unit, year, records):
         rows += [{"항목": f"품목 매출({p}, {kind})", "값": raw, "단위": unit, "기준일": f"{y}-12-31"}
                  for (p, kind), raw in cells.items()]
         nums = {k: _number(v) for k, v in cells.items()}
-        totals = {kind: v for (p, kind), v in nums.items() if "총계" in p}
-        parts = [v for (p, kind), v in nums.items() if "총계" not in p and kind in ("합계", "소계")]
+        totals = {kind: v for (p, kind), v in nums.items() if is_total_row(p)}
+        parts = [v for (p, kind), v in nums.items() if not is_total_row(p) and kind in ("합계", "소계")]
         if "합계" not in totals:
             problems.append(f"{y} II-4 매출 총계 줄을 못 찾음")
             continue

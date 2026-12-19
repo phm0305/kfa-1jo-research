@@ -24,7 +24,7 @@ import yaml
 
 import dummy
 from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, is_blank, now_kst, to_number
-from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, FACT_KINDS, excerpts,
+from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, FACT_KINDS, excerpts, is_total_row,
                       fact_tables, fetch_document, industry_code, industry_name, load_document, report_rcept_no, segment_sales)
 from excerpt_check import excerpt_check
 from engine import (COMPUTED, FIX, METRIC_COLUMNS, METRIC_SPECS, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
@@ -274,7 +274,7 @@ def _main_product(segments, year):
 
 def _total_row_name(rows):
     """(name, "") of the II-4 총계 product, the row dart_doc checks the table against, or ("", why)."""
-    names = rows.loc[rows["품목"].fillna("").str.contains("총계"), "품목"].drop_duplicates().tolist()
+    names = rows.loc[rows["품목"].fillna("").map(is_total_row), "품목"].drop_duplicates().tolist()
     return ((names[0], "") if len(names) == 1 else
             ("", "II-4 매출실적 표의 품목 줄이 묶음에 없음" if rows.empty else f"II-4 매출실적 표의 총계 줄을 하나로 못 고름: {names}"))
 
@@ -303,7 +303,7 @@ def main_share_metrics(segments, stock_code, year, years, first_number):
 def export_share_metrics(segments, stock_code, years, first_number):
     """수출 비중 per year, numbered from first_number: the II-4 총계 row's 수출 ÷ its 합계 × 100, computed by the
     engine so its rules for missing, flagged and non-positive inputs hold. The 총계 row is the one dart_doc checks
-    the table against: the product whose name contains 총계."""
+    the table against (is_total_row)."""
     rows = business_products(segments)
     total, reason = _total_row_name(rows)
     reason = reason or ("II-4 매출실적 표 총계 줄에 수출 칸이 없음 (내수·수출 구분이 없는 표)"
