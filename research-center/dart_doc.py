@@ -233,6 +233,14 @@ def _region_rows(grid, unit, year, records):
     return rows, problems
 
 
+def _product_axis(grid):
+    """True when a label column or header names products, as Nongshim's '제품과 용역' column does. Without it a
+    region table with regions as rows (HiteJinro 2025: 한국, 일본, 기타) would pass the sum checks as products."""
+    header, data, first = _split(grid)
+    labels = [c for r in data for c in r[:first - 1]] + [c for r in header for c in r]
+    return any("제품" in c or "품목" in c for c in labels)
+
+
 def _product_rows(grid, unit, year, records):
     header, data, first = _split(grid)
     names = [_key(c) for c in header[-1][first:]]
@@ -296,6 +304,10 @@ def segment_sales(root, year, records):
         if unit not in UNIT_SCALE or period is None:
             problems.append(f"영업부문 표의 단위나 당기·전기를 모름 ({unit}, {period})")
             failed.append(("연결 주석 영업부문 표", _table_text(grid)))
+            continue
+        if not is_region and not _product_axis(grid):
+            problems.append(f"영업부문 표({period})가 품목·제품별인지 확인 못 함: 품목 매출로 쓰지 않음")
+            failed.append((f"연결 주석 영업부문 표 ({period}, 분류 모름)", _table_text(grid)))
             continue
         out, bad = _to_records(*reader(grid, unit, y, records), source=DOC_SOURCE_NOTE, reliability="상", **meta)
         parts.append(out)

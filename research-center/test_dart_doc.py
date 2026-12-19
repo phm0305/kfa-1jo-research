@@ -100,3 +100,31 @@ def test_body_text_in_angle_brackets_and_broken_attributes_no_longer_stop_the_fi
     assert "".join(root.find("TABLE/TR/TD").itertext()) == "콜라보레이션 상품<JINRO SUNKIST>발매"
     first, second = root.findall("TABLE/TR/TH")
     assert (first.text, first.get("WIDTH"), second.get("ROWSPAN")) == ("㈜롯데렌탈", "111", "2")
+
+
+def test_a_segment_table_becomes_product_sales_only_when_a_label_names_products(tmp_path):
+    # the second table is HiteJinro 2025's region table, regions as rows; its sums pass, so only the label can stop it
+    path = tmp_path / "doc.xml"
+    path.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<DOCUMENT><TABLE-GROUP ACLASS="{XBRL}NT_C_D871100">
+<TABLE><TR><TD>당기</TD><TD>(단위 : 원)</TD></TR></TABLE>
+<TABLE>
+<TR><TD></TD><TD></TD><TD>매출액</TD></TR>
+<TR><TD>제품과 용역</TD><TD>라면</TD><TD>60,000,400</TD></TR>
+<TR><TD>제품과 용역</TD><TD>스낵</TD><TD>40,000,000</TD></TR>
+<TR><TD>제품과 용역 합계</TD><TD>제품과 용역 합계</TD><TD>100,000,400</TD></TR>
+</TABLE>
+<TABLE>
+<TR><TD></TD><TD></TD><TD>외부고객으로부터의 수익 (주1)</TD></TR>
+<TR><TD>지역</TD><TD>한국</TD><TD>90,000,400</TD></TR>
+<TR><TD>지역</TD><TD>일본</TD><TD>10,000,000</TD></TR>
+<TR><TD>지역</TD><TD>지역 합계</TD><TD>100,000,400</TD></TR>
+</TABLE>
+</TABLE-GROUP></DOCUMENT>""", encoding="utf-8")
+
+    segments, problems, failed = segment_sales(load_document(path), 2025, api_rows())
+
+    assert list(segments["항목"]) == ["품목 매출(라면, 매출액)", "품목 매출(스낵, 매출액)", "품목 매출(제품과용역합계, 매출액)"]
+    assert set(segments["상태"]) == {c.PASSED}
+    assert any("품목·제품별인지 확인 못 함" in p for p in problems)
+    assert [f["제목"] for f in failed][0] == "연결 주석 영업부문 표 (당기, 분류 모름)"
