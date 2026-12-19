@@ -1,0 +1,9 @@
+# Laid over verifier/maesu-objection/config.yaml by verify.py, so the verifier folder is never edited.
+provider: gemini
+jurors: 3
+providers:
+  gemini:
+    # A different model from the engine (pipeline.py GEMINI_MODEL, GEMINI_FALLBACK_MODEL), so the verifier
+    # never judges with the model that wrote the report and uses a separate daily quota.
+    model: gemini-3.5-flash
+    fallback_models: []

@@ -1,0 +1,210 @@
+"""KFA study team 1: hand a finished run folder to the maesu-objection verifier and save its results in that folder.
+
+    py research-center/verify.py members/center/runs/004370_2025_1219_2210 --mock
+
+[한국어 안내] 리포트를 다 만든 실행 폴더를 검증기에 넘겨요. 고치지 않고 실행만 해요.
+    결과는 실행폴더/tribunal/ 에 생겨요. 판정 evaluation.json, 이의 prosecutor.json, 배심원 의견 juror_*.json,
+    파트별 요약 summary_by_part.json, 짧은 id와 우리 rid 대응표 rid_map.json
+    --mock  Gemini를 부르지 않고 검증기의 가짜 답으로 끝까지 돌려 봐요
+"""
+
+import argparse
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "engine"), str(ROOT / "research-center")]
+
+import pandas as pd  # noqa: E402
+
+from engine import _complete_rid  # noqa: E402
+from web_report import DATA_BLOCK  # noqa: E402
+
+VERIFIER = ROOT / "verifier" / "maesu-objection"
+SETTINGS = Path(__file__).resolve().parent / "verifier.yaml"
+OUT = "tribunal"
+PARTS = {"industry": "산업", "company": "기업·재무", "valuation": "밸류에이션", "center": "센터장"}
+OPINIONS = ("매수", "보유", "매도")
+ASSUMED = "투자의견 미정, 보유로 가정"
+CLOSE, PAST_CLOSE = "종가", "종가 (연말 기록)"
+# shortcut: keyword match on the objection text, so an objection about the opinion worded otherwise is missed;
+# replace with the judge's own field if the verifier ever marks objections that target the opinion.
+OPINION_WORDS = ("투자의견", "매수 의견", "보유 의견", "매도 의견", "목표주가", "목표 주가", "목표 배수", "목표배수")
+
+
+def report_json(run_dir):
+    found = DATA_BLOCK.search((run_dir / "report.html").read_text(encoding="utf-8"))
+    return json.loads(found.group(2))
+
+
+def _text(value):
+    return "" if value is None else str(value)
+
+
+def _report_date(run_dir):
+    times = [json.loads(p.read_text(encoding="utf-8")).get("호출 시각", "") for p in run_dir.glob("*_기록.json")]
+    return max(times)[:10]
+
+
+def to_report(run_dir):
+    """(verifier report.json dict, {short id: our rid or M#}). Rows get short ids R-1.. so the verifier's formulas
+    never have to parse our rids, which contain '|' and spaces. Each metric also becomes a row, because the
+    verifier's evidence table reads only data rows and skips a claim's M# evidence."""
+    data, bundle = report_json(run_dir), json.loads((run_dir / "bundle.json").read_text(encoding="utf-8"))
+    claims = json.loads((run_dir / "claims.json").read_text(encoding="utf-8"))
+    rows = pd.DataFrame(bundle["rows"])
+    short = {rid: f"R-{n}" for n, rid in enumerate([*rows["rid"], *(m["metric_id"] for m in bundle["metrics"])], 1)}
+
+    def ref(evidence_id):
+        rid = _complete_rid(_text(evidence_id), rows)[0]
+        return short.get(rid, _text(evidence_id))
+
+    closes = [r["기준일"] for r in bundle["rows"] if r["항목"] == CLOSE]
+    latest = max(closes, default=None)
+
+    def item(name, base_date):
+        # The verifier's formula check reads every row named 종가 as the current price, so year-end closes get a name it skips.
+        name = PAST_CLOSE if name == CLOSE and base_date != latest else name
+        # The verifier drops ISO dates before looking for a year and otherwise assumes the latest fiscal year,
+        # so the year goes into the name (a 2024 row was checked against the 2025 filing).
+        found = re.match(r"(\d{4})-\d{2}-\d{2}$", _text(base_date))
+        return f"{name} {found.group(1)}년" if found else name
+
+    summary, meta = data["summary"], data["meta"]
+    opinion = summary.get("opinion")
+    assumed = opinion not in OPINIONS
+    unverified = [ASSUMED + f" (엔진 투자의견: {opinion})"] if assumed else []
+    unverified += [f"{c['claim']} ({c['note']})" for c in data.get("verification", {}).get("claims", [])
+                   if c.get("status") != "pass"]
+    report = {
+        "meta": {"ticker": meta["ticker"], "name": meta["name"], "report_date": _report_date(run_dir),
+                 "snapshot_date": summary.get("price_as_of") or meta["as_of"], "opinion": "보유" if assumed else opinion,
+                 "demo": bool(meta.get("is_example")), "title": summary.get("one_line") or "",
+                 "current_price": None if summary.get("current_price") is None else f"{summary['current_price']:,}",
+                 "valuation_method": data.get("valuation", {}).get("method"), "sector": meta.get("industry"),
+                 "source_file": run_dir.name},
+        "claims": [{"claim_id": c["claim_id"], "text": c["문장"], "is_core": c["파트"] == "center",
+                    "evidence": [{"ref_id": ref(e[0]), "value": _text(e[1]), "unit": _text(e[2])} for e in c["근거"]]}
+                   for c in claims],
+        "unverified": unverified,
+        "sources": [{"sid": s["source_id"], "title": s["출처"], "url": _text(s.get("출처 URL")),
+                     "date": _text(s.get("기준일 범위"))} for s in bundle["sources"]],
+        "data_rows": [{"rid": short[r["rid"]], "item": item(r["항목"], r["기준일"]), "value": _text(r["값"]), "unit": _text(r.get("단위")),
+                       "basis": _text(r.get("기준")), "as_of": _text(r.get("기준일")), "source": _text(r.get("source_id"))}
+                      for r in bundle["rows"]] +
+                     [{"rid": short[m["metric_id"]], "item": item(m["지표"], m["기준일"]), "value": _text(m["값"]), "unit": _text(m["단위"]),
+                       "as_of": _text(m["기준일"]),
+                       "source": f"엔진 계산({m['metric_id']}), 입력: {', '.join(short.get(r, r) for r in m['입력 rid'])}"}
+                      for m in bundle["metrics"]],
+        "metrics": [{"mid": m["metric_id"], "name": m["지표"], "formula": m["계산식"],
+                     "inputs": [short.get(rid, rid) for rid in m["입력 rid"]], "value": _text(m["값"])}
+                    for m in bundle["metrics"]],
+        "summary": [{"text": p["text"]} for p in data.get("conclusion", {}).get("points", [])],
+    }
+    return report, {s: rid for rid, s in short.items()}
+
+
+def settings():
+    """The verifier's own config.yaml with verifier.yaml laid over it, so the verifier folder is never edited."""
+    sys.path.insert(0, str(VERIFIER))
+    from tribunal.runner import load_config
+    cfg, over = load_config(), yaml.safe_load(SETTINGS.read_text(encoding="utf-8"))
+
+    def merge(base, top):
+        return {**base, **{k: merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+                           for k, v in top.items()}}
+    return merge(cfg, over)
+
+
+def first_sentence(text):
+    found = re.match(r".+?다\.", text, re.S)
+    return (found.group(0) if found else text).strip()
+
+
+def summary_by_part(run_dir):
+    """Verifier results grouped by our parts, with counter-evidence ids turned back into our rids."""
+    out = run_dir / OUT
+    read = lambda name: json.loads((out / name).read_text(encoding="utf-8"))
+    rid_map, ev, report = read("rid_map.json"), read("evaluation.json"), read("report.json")
+    judge = read("judge.json")
+    claims = json.loads((run_dir / "claims.json").read_text(encoding="utf-8"))
+    texts = {o["objection_id"]: o for o in read("prosecutor.json")["objections"]}
+    for path in out.glob("juror_*.json"):
+        extra = json.loads(path.read_text(encoding="utf-8")).get("extra_objection")
+        if extra:
+            texts[f"J-{path.stem.removeprefix('juror_')}"] = extra
+    fix_part = {r["objection_id"]: r.get("fix_part") for r in judge.get("objection_rulings", [])}
+    part_of = {c["claim_id"]: PARTS.get(c["파트"], "알 수 없음") for c in claims}
+    groups = {}
+    for c in claims:
+        groups.setdefault(part_of[c["claim_id"]], {})[c["claim_id"]] = {
+            "claim_id": c["claim_id"], "판정": ev["claim_verdicts"].get(c["claim_id"], "유지"), "이의": []}
+    for v in ev["objection_verdicts"]:
+        o = texts.get(v["objection_id"], {})
+        text = _text(o.get("text"))
+        item = {"objection_id": v["objection_id"], "판정": v["verdict"], "이의": first_sentence(text),
+                "투자의견 겨냥": any(w in text + _text(o.get("quote")) for w in OPINION_WORDS),
+                "반박 근거 rid": [rid_map.get(i, i) for i in o.get("counter_ids", [])]}
+        part = part_of.get(v.get("claim_id")) or fix_part.get(v["objection_id"]) or "전체"
+        claim = groups.setdefault(part, {}).setdefault(v.get("claim_id") or "", {
+            "claim_id": v.get("claim_id") or "", "판정": "", "이의": []})
+        claim["이의"].append(item)
+    assumed = report["unverified"][0] if report["unverified"] and report["unverified"][0].startswith(ASSUMED) else ""
+    result = {"투자의견 가정": assumed, "리포트 판정": ev["report_grade"], "mock": ev.get("mock", False),
+              "파트": [{"파트": p, "주장": list(cs.values())} for p, cs in groups.items()]}
+    (out / "summary_by_part.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    return result
+
+
+def verify(run_dir, mock):
+    """Convert, run the verifier with verifier.yaml's provider, jurors and model, then write summary_by_part.json."""
+    from dotenv import load_dotenv
+    load_dotenv(ROOT / ".env")
+    run_dir = Path(run_dir)
+    out = run_dir / OUT
+    out.mkdir(exist_ok=True)
+    report, rid_map = to_report(run_dir)
+    text = json.dumps(report, ensure_ascii=False, indent=1)
+    previous = out / "report.json"
+    # The verifier reuses any answer in steps/ without checking its input, so a changed report starts from no answers.
+    if previous.exists() and previous.read_text(encoding="utf-8") != text:
+        shutil.rmtree(out / "steps", ignore_errors=True)
+    # A failed run must not leave an earlier (e.g. mock) verdict for summary_by_part to read.
+    for old in out.iterdir():
+        if old.is_file():
+            old.unlink()
+    previous.write_text(text, encoding="utf-8")
+    (out / "rid_map.json").write_text(json.dumps(rid_map, ensure_ascii=False, indent=1), encoding="utf-8")
+    cfg = settings()
+    from tribunal.runner import run
+    run(out / "report.json", mock=mock, n_jurors=cfg["jurors"], out_root=run_dir, cfg=cfg, run_id=OUT)
+    return summary_by_part(run_dir)
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description="실행 폴더를 매수 이의 검증기에 넘기기")
+    parser.add_argument("run_dir", type=Path, help="리포트를 다 만든 실행 폴더")
+    parser.add_argument("--mock", action="store_true", help="Gemini 없이 검증기의 가짜 답으로 실행")
+    args = parser.parse_args()
+    try:
+        result = verify(args.run_dir, args.mock)
+    except (OSError, ValueError, KeyError, RuntimeError) as err:
+        print(f"검증을 끝내지 못했어요: {type(err).__name__}: {err}")
+        return 1
+    if result["투자의견 가정"]:
+        print(f"⚠ {ASSUMED}")
+    print(f"리포트 판정: {result['리포트 판정']}")
+    for part in result["파트"]:
+        print(f"[{part['파트']}] 주장 {len(part['주장'])}개, 이의 {sum(len(c['이의']) for c in part['주장'])}개")
+    print(f"결과 폴더: {(args.run_dir / OUT).as_posix()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

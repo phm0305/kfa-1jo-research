@@ -263,6 +263,10 @@ def main_product_line(bundle):
     return f"주력 품목: {name} (II-4 매출실적 표 합계 줄 중 {bundle.year}년 매출이 가장 큰 품목, 코드가 고름)"
 
 
+def _write_json(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+
+
 def all_rows(bundle):
     """Every shared-table row a claim may cite: financials, segments, prices, shares, a member's dummy rows."""
     return pd.concat([t for t in (bundle.records, bundle.segments, bundle.prices, bundle.shares, bundle.dummy)
@@ -739,6 +743,9 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
             caller.status += dummy_status
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "bundle.txt").write_text(bundle_text(bundle), encoding="utf-8")
+        # bundle.txt is prompt text; verify.py reads these tables instead of parsing it.
+        _write_json(run_dir / "bundle.json", {name: json.loads(t.to_json(orient="records", force_ascii=False)) for name, t in
+                                              (("rows", all_rows(bundle)), ("metrics", bundle.metrics), ("sources", bundle.sources))})
         state["excerpts"] = {e["id"]: e["글"] for e in bundle.excerpts}
         state["excerpt_sources"] = {e["source_id"] for e in bundle.excerpts if e["source_id"]}
         caller.status.append(("데이터 묶음", "✅", f"재무 {len(bundle.records)}줄, 사업부문 {len(bundle.segments)}줄, "
@@ -774,6 +781,7 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
             texts = {n: _plain(state["answers"][n]) for n in (*PART_NAMES, "center")}
             claims, state["owners"], state["missed"] = _extract_claims(caller, rnd, texts, all_records, bundle.metrics)
             state["checked"] = check_claims(claims, bundle.metrics, all_records)
+            _write_json(run_dir / "claims.json", [{**c, "파트": state["owners"].get(c["claim_id"], "알 수 없음")} for c in claims])
             render_check(state["checked"], bundle.metrics, bundle.sources, run_dir / f"check_r{rnd}.md")
             if rnd == max_qa_rounds:
                 break
