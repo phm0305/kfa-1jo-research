@@ -10,6 +10,7 @@ Both are appended after the engine's numbering by pipeline.build_bundle, so no e
     valuation_metrics()  EPS, BPS, 시가총액, PER, PBR을 계산해 지표 표 뒤에 붙여요
 """
 
+import re
 from datetime import date, time
 
 import pandas as pd
@@ -123,10 +124,7 @@ def share_records(stock_code, stock_name, year, api_key):
     data = http_get(f"{DART_URL}/stockTotqySttus.json", {"crtfc_key": api_key, "corp_code": corp_code,
                                                          "bsns_year": str(year), "reprt_code": DART_REPORT[4]}).json()
     _dart_status(data)
-    common = [r for r in data.get("list") or [] if (r.get("se") or "").strip() == "보통주"]
-    if len(common) != 1:
-        raise CollectError(f"DART 주식총수 현황에 보통주 줄이 {len(common)}개예요")
-    row = common[0]
+    row = _common_row(data.get("list") or [])
     # isu_stock_totqy is the charter's authorized total (Ⅰ), not the issued count; istc_totqy is Ⅳ.
     issued, outstanding = _count(row, "istc_totqy"), _count(row, "distb_stock_co")
     treasury = _count(row, "tesstk_co")
@@ -143,7 +141,22 @@ def share_records(stock_code, stock_name, year, api_key):
                     source_url=f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}", reliability="상",
                     basis=NOT_APPLICABLE, base_date=row["stlm_dt"], disclosed=rcept_no[:8], unit="주",
                     stock_code=stock_code, stock_name=stock_name,
-                    note="유통주식수는 발행주식수 - 자기주식수로 계산, DART 유통주식수와 같음")
+                    note="유통주식수는 발행주식수 - 자기주식수로 계산, DART 유통주식수와 같음"
+                         + ("" if row["se"].strip() == "보통주" else f" (DART 줄 이름: {row['se'].strip()})"))
+
+
+def _common_row(rows):
+    """The common-share row of DART's share table. Companies name it 보통주, 의결권 있는 보통주 (IBK) or
+    의결권 있는 주식 (Celltrion), so it is the one row that is neither a total, a note nor a preferred share;
+    a row that does not say 보통주 counts only when every preferred row is blank."""
+    name = lambda r: re.sub(r"\s", "", r.get("se") or "")
+    preferred = [r for r in rows if "우선주" in name(r) or "의결권없는" in name(r)]
+    common = [r for r in rows if name(r) not in ("합계", "비고") and r not in preferred]
+    if len(common) != 1:
+        raise CollectError(f"DART 주식총수 현황에서 보통주 줄을 하나로 못 고름: {[r.get('se') for r in common]}")
+    if "보통주" not in name(common[0]) and any(_count(r, "istc_totqy") for r in preferred):
+        raise CollectError(f"DART 주식총수 현황의 '{common[0].get('se')}' 줄은 보통주라는 말이 없고 우선주 줄에 숫자가 있어 쓰지 않아요")
+    return common[0]
 
 
 def owner_records(stock_code, stock_name, year, api_key, sources):

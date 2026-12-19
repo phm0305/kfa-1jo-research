@@ -42,10 +42,11 @@ def test_a_close_more_than_seven_days_old_fails_the_gap_check():
     assert "8일 오래됨" in m.price_problem(prices.iloc[:1], date(2026, 11, 20))
 
 
-def fake_shares(issued="6,082,642", treasury="248,454", outstanding="5,834,188"):
-    common = {"se": "보통주", "rcept_no": "20260311003892", "stlm_dt": "2025-12-31", "isu_stock_totqy": "12,000,000",
+def fake_shares(issued="6,082,642", treasury="248,454", outstanding="5,834,188", name="보통주", preferred="-"):
+    common = {"se": name, "rcept_no": "20260311003892", "stlm_dt": "2025-12-31", "isu_stock_totqy": "12,000,000",
               "istc_totqy": issued, "tesstk_co": treasury, "distb_stock_co": outstanding}
-    body = {"status": "000", "list": [{"se": "우선주"}, common]}
+    body = {"status": "000", "list": [{"se": "의결권 없는 주식", "istc_totqy": preferred}, common,
+                                      {"se": "합계", "istc_totqy": issued}, {"se": "비고", "istc_totqy": "-"}]}
     return type("Resp", (), {"json": lambda self: body})()
 
 
@@ -63,6 +64,18 @@ def test_shares_are_issued_not_authorized_and_outstanding_must_equal_issued_minu
     monkeypatch.setattr(m, "http_get", lambda url, params: fake_shares(outstanding="5,834,000"))
     with pytest.raises(c.CollectError, match="유통주식수"):
         m.share_records("004370", "농심", 2025, "key")
+
+
+def test_the_common_share_row_is_found_under_other_names_and_kept_in_the_note(monkeypatch):
+    # IBK and Celltrion 2025 name the row 의결권 있는 보통주 and 의결권 있는 주식
+    monkeypatch.setattr(m, "dart_corp", lambda code, key: ("00000000", "회사"))
+    for name in ("의결권 있는 보통주", "의결권 있는 주식"):
+        monkeypatch.setattr(m, "http_get", lambda url, params, name=name: fake_shares(name=name))
+        rows = m.share_records("068270", "셀트리온", 2025, "key")
+        assert rows["값"].iloc[2] == 5834188 and f"DART 줄 이름: {name}" in rows["비고"].iloc[0]
+    monkeypatch.setattr(m, "http_get", lambda url, params: fake_shares(name="의결권 있는 주식", preferred="1,000"))
+    with pytest.raises(c.CollectError, match="보통주라는 말이 없고"):
+        m.share_records("068270", "셀트리온", 2025, "key")
 
 
 def market_bundle(price_days=("2026-11-19",), price_error="", shares=True):
