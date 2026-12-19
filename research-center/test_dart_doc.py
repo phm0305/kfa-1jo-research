@@ -81,3 +81,22 @@ def test_ksic_names_come_from_the_new_revision_column_at_the_level_the_code_leng
     assert industry_name("26111") == ("메모리용 전자집적회로 제조업", "")
     assert industry_name("26110") == ("", NOT_IN_TABLE)
     assert industry_name("108", tmp_path)[1].startswith(NO_TABLE)
+
+
+def test_body_text_in_angle_brackets_and_broken_attributes_no_longer_stop_the_filing(tmp_path):
+    # the three filings in docs/traps.md items 8 and 9, cut to the line that stopped each one
+    path = tmp_path / "doc.xml"
+    path.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<DOCUMENT xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<P>- 제11회 <ACI 세미나></P>
+<TABLE><TR><TD WIDTH="475">콜라보레이션 상품<JINRO SUNKIST>발매</TD>
+<TH WIDTH="111" ENG="" LOTTE Rental Co., Ltd. "">㈜롯데렌탈</TH>
+<TH ROWSPAN="2" ENG="LOTTE GLOBAL LOGISTICS CO., LTD. "">롯데글로벌로지스㈜</TH></TR></TABLE>
+</DOCUMENT>""", encoding="utf-8")
+
+    root = load_document(path)
+
+    assert root.find("P").text == "- 제11회 <ACI 세미나>"
+    assert "".join(root.find("TABLE/TR/TD").itertext()) == "콜라보레이션 상품<JINRO SUNKIST>발매"
+    first, second = root.findall("TABLE/TR/TH")
+    assert (first.text, first.get("WIDTH"), second.get("ROWSPAN")) == ("㈜롯데렌탈", "111", "2")

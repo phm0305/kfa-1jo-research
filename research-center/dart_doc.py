@@ -39,6 +39,11 @@ SEGMENT_GROUP = "{XBRL}NT_C_D871100"
 CELL_TAGS = {"TD", "TH", "TE", "TU"}
 # The filings write a literal '<' (e.g. <당기>) and a bare '&' (e.g. R&D) inside text.
 _STRAY_LT = re.compile(r"<(?![A-Za-z/?!])")
+_NAME = r"[A-Za-z][\w.:-]*"
+_CLOSE = re.compile(rf"</({_NAME})\s*>")
+_OPEN = re.compile(rf"<(?=({_NAME}))")
+_START_TAG = re.compile(rf"<({_NAME})(\s[^<>]*?)(/?)>")
+_ATTR = re.compile(rf'({_NAME})="([^"<>]*)"')
 _STRAY_AMP = re.compile(r"&(?![A-Za-z]+;|#\d+;|#x[0-9A-Fa-f]+;)")
 _UNIT = re.compile(r"단위\s*:\s*([^)\s]+)")
 _RCPNO = re.compile(r"rcpNo=(\d{14})")
@@ -102,9 +107,19 @@ def fetch_document(rcept_no, api_key, cache_dir):
     return main
 
 
+def _repair(raw):
+    """Fix the two ways filings break XML outside the parts we read; docs/traps.md items 8 and 9 show both.
+    Body text like '<ACI 세미나>' is text because no '</ACI>' exists anywhere in the filing; a start tag keeps
+    only its well-formed name="value" attributes, which drops broken English-name ones (ENG="" LOTTE ... "")."""
+    closed = set(_CLOSE.findall(raw))
+    raw = _OPEN.sub(lambda m: "<" if m.group(1) in closed else "&lt;", raw)
+    raw = _START_TAG.sub(lambda m: "<" + m.group(1) + "".join(
+        f' {k}="{v}"' for k, v in dict(_ATTR.findall(m.group(2))).items()) + m.group(3) + ">", raw)
+    return _STRAY_LT.sub("&lt;", _STRAY_AMP.sub("&amp;", raw))
+
+
 def load_document(path):
-    raw = Path(path).read_text(encoding="utf-8")
-    raw = _STRAY_LT.sub("&lt;", _STRAY_AMP.sub("&amp;", raw))
+    raw = _repair(Path(path).read_text(encoding="utf-8"))
     try:
         return ET.fromstring(raw.encode("utf-8"))
     except ET.ParseError as err:
