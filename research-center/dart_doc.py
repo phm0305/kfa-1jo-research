@@ -190,6 +190,8 @@ def _api_value(records, item, year):
 
 def _check_total(total, unit, api, label):
     """Problem text, or None when the table total is within one table unit of the API value."""
+    if total is None:
+        return f"{label}: 합계 칸이 숫자가 아님"
     if api is None:
         return f"{label}: 대조할 API 값이 없음"
     diff = abs(total * UNIT_SCALE[unit] - api)
@@ -197,6 +199,10 @@ def _check_total(total, unit, api, label):
 
 
 def _sum_problem(parts, total, label):
+    # A text row inside a number table (LG Chem 2025: "연결회사의 외부고객으로부터…") reads as None; that table is
+    # flagged instead of summed, so one odd row never stops the bundle.
+    if total is None or any(p is None for p in parts):
+        return f"{label}: 숫자가 아닌 칸이 있어 칸 합을 못 맞춤"
     return None if sum(parts) == total else f"{label}: 칸 합 {sum(parts):,} ≠ 합계 {total:,}"
 
 
@@ -310,7 +316,15 @@ def segment_sales(root, year, records):
             problems.append(f"영업부문 표({period})가 품목·제품별인지 확인 못 함: 품목 매출로 쓰지 않음")
             failed.append((f"연결 주석 영업부문 표 ({period}, 분류 모름)", _table_text(grid)))
             continue
-        out, bad = _to_records(*reader(grid, unit, y, records), source=DOC_SOURCE_NOTE, reliability="상", **meta)
+        rows, bad = reader(grid, unit, y, records)
+        keys = [(r["항목"], r["기준일"]) for r in rows]
+        taken = {k for p in parts for k in zip(p["항목"], p["기준일"])}
+        # Column names read from a mostly blank header row (LG Chem 2025) repeat, and a repeated rid stops the bundle.
+        if len(set(keys)) != len(keys) or taken & set(keys):
+            problems.append(f"영업부문 표({period})의 칸 이름이 겹쳐 줄을 만들지 않음")
+            failed.append((f"연결 주석 영업부문 표 ({period}, 칸 이름 겹침)", _table_text(grid)))
+            continue
+        out, bad = _to_records(rows, bad, source=DOC_SOURCE_NOTE, reliability="상", **meta)
         parts.append(out)
         problems += bad
         if bad:

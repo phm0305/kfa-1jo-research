@@ -161,3 +161,23 @@ def test_share_and_price_tables_become_yearly_rows_with_the_box_in_the_name_and_
                    ("시장점유율(라면, 농심)", "2024-12-31"): (56.3, "%")}
     assert any("단위를 하나로 못 정함 (원,KG,EA)" in p for p in problems)
     assert "원재료 가격 표를 못 찾음" in problems
+
+
+def test_a_segment_table_with_a_text_row_is_flagged_instead_of_stopping_the_bundle(tmp_path):
+    # LG Chem 2025 shape: a sentence row sits between number rows of a table whose header names products
+    path = tmp_path / "doc.xml"
+    path.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<DOCUMENT><TABLE-GROUP ACLASS="{XBRL}NT_C_D871100">
+<TABLE><TR><TD>당기</TD><TD>(단위 : 원)</TD></TR></TABLE>
+<TABLE>
+<TR><TD></TD><TD>제품과 용역</TD><TD>라면</TD><TD>합계</TD></TR>
+<TR><TD>매출</TD><TD>매출</TD><TD>100,000,400</TD><TD>100,000,400</TD></TR>
+<TR><TD>매출</TD><TD>설명</TD><TD>연결회사의 외부고객으로부터의 수익입니다</TD><TD>연결회사의 외부고객으로부터의 수익입니다</TD></TR>
+</TABLE>
+</TABLE-GROUP></DOCUMENT>""", encoding="utf-8")
+
+    segments, problems, failed = segment_sales(load_document(path), 2025, api_rows())
+
+    assert set(segments["상태"]) == {c.REVIEW}
+    assert any("숫자가 아닌 칸이 있어 칸 합을 못 맞춤" in p for p in problems)
+    assert failed[0]["제목"] == "연결 주석 영업부문 표 (당기, 품목)"
