@@ -523,7 +523,9 @@ null
     };
     const drop = (whole, inner) => {
       const rids = [];
-      const items = inner.replace(RID, (r) => { rids.push(r); return "\u0000"; }).split(",").map((s) => s.trim());
+      // The parts sometimes label a row id "rid: 004370|..." (Nongshim 2025: company 8 times, center twice).
+      const items = inner.replace(/\brid\s*:\s*/g, "").replace(RID, (r) => { rids.push(r); return "\u0000"; })
+        .split(",").map((s) => s.trim());
       if (!items.every((s) => s === "\u0000" || /^[SEM]\d+$/.test(s))) return whole;
       items.forEach((s) => { if (s !== "\u0000") add(s); });
       rids.forEach(add);
@@ -737,7 +739,7 @@ null
     $("verify-table").innerHTML = rows.map(({ c, i }) => `
       <tr>
         <td class="nowrap muted num">${i + 1}</td>
-        <td>${esc(c.claim)}${srcTag(c.source)}</td>
+        <td>${esc(strip(c.claim).text)}${srcTag(c.source)}</td>
         <td class="nowrap">${esc(c.part)}</td>
         <td class="nowrap"><span class="status ${c.status}">${statusText[c.status]}</span></td>
         <td>${esc(c.note)}</td>
@@ -831,7 +833,7 @@ null
       }).join("") + `</tbody></table></div>` +
       `<div class="table-wrap"><table class="verify tribunal"><colgroup><col style="width:11%"><col style="width:35%"><col style="width:11%">` +
       `<col style="width:10%"><col style="width:33%"></colgroup><thead><tr><th>파트</th><th>주장</th><th>근거</th><th>판정</th><th>이의</th></tr></thead><tbody>` +
-      claims.map((c) => `<tr><td class="nowrap">${esc(c.part)}</td><td><span class="muted num">${esc(c.claim_id)}</span> ${esc(c["문장"])}</td>` +
+      claims.map((c) => `<tr><td class="nowrap">${esc(c.part)}</td><td><span class="muted num">${esc(c.claim_id)}</span> ${esc(strip(c["문장"]).text)}</td>` +
         `<td class="nowrap">${esc(c["근거 대조"] || "")}${c["근거 id 빈칸"] ? `<span class="small muted" style="display:block">id 빈칸 ${c["근거 id 빈칸"]}</span>` : ""}</td>` +
         `<td class="nowrap">${verdict(c["판정"])}</td><td>${c["이의"].map((o) =>
           `<div>${verdict(o["판정"])} ${o["투자의견 겨냥"] ? '<span class="pill hold">투자의견 겨냥</span> ' : ""}${esc(o["이의"])}` +
