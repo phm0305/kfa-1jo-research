@@ -193,6 +193,7 @@ def build_bundle(stock_code, year, n_years, api_key):
                         ignore_index=True)
     metrics = pd.concat([metrics, export_share_metrics(segments, stock_code, years, len(metrics) + 1)], ignore_index=True)
     metrics = pd.concat([metrics, overseas_share_metrics(segments, years, len(metrics) + 1)], ignore_index=True)
+    metrics = pd.concat([metrics, main_share_metrics(segments, stock_code, year, years, len(metrics) + 1)], ignore_index=True)
     facts, fact_problems = fact_tables(root, year, api_rows)
     sources, facts = attach_rows(sources, facts)
     return Bundle(stock_code, name, year, records, metrics, sources, segments, tuple(found), tuple(problems),
@@ -240,6 +241,8 @@ EXPORT_FORMULA = "II-4 매출실적 표 총계 줄의 수출 ÷ 합계 × 100" +
 OVERSEAS_SHARE = "해외 매출 비중"
 OVERSEAS_FORMULA = "연결 영업부문 지역 표의 국내 외 지역 외부매출 합 ÷ 지역합계 외부매출 × 100 (조정·제거 칸은 뺌)"
 DOMESTIC = ("한국", "국내")
+MAIN_SHARE = "주력 품목 매출 비중"
+MAIN_FORMULA = "II-4 매출실적 표에서 주력 품목 합계 ÷ 총계 줄 합계 × 100"
 NOT_A_PRODUCT = ("합계", "총계", "소계", "에누리", "기타")
 
 
@@ -253,16 +256,48 @@ def business_products(segments):
 
 
 def main_product(bundle):
+    return _main_product(bundle.segments, bundle.year)
+
+
+def _main_product(segments, year):
     """(name, "") of the II-4 product whose 합계 is largest in the report year, or ("", why there is none).
     Names containing a word of NOT_A_PRODUCT are totals, discounts or leftovers, not products."""
-    rows = business_products(bundle.segments)
+    rows = business_products(segments)
     if rows.empty:
         return "", "II-4 매출실적 표의 품목 줄이 묶음에 없음"
-    real = rows[(rows["종류"] == "합계") & (rows["기준일"] == f"{bundle.year}-12-31")
+    real = rows[(rows["종류"] == "합계") & (rows["기준일"] == f"{year}-12-31")
                 & ~rows["품목"].fillna("").str.contains("|".join(NOT_A_PRODUCT)) & ~rows["값"].map(is_blank)]
     if real.empty:
-        return "", f"II-4 매출실적 표에 {bundle.year}년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)"
+        return "", f"II-4 매출실적 표에 {year}년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)"
     return real.loc[real["값"].astype(float).idxmax(), "품목"], ""
+
+
+def _total_row_name(rows):
+    """(name, "") of the II-4 총계 product, the row dart_doc checks the table against, or ("", why)."""
+    names = rows.loc[rows["품목"].fillna("").str.contains("총계"), "품목"].drop_duplicates().tolist()
+    return ((names[0], "") if len(names) == 1 else
+            ("", "II-4 매출실적 표의 품목 줄이 묶음에 없음" if rows.empty else f"II-4 매출실적 표의 총계 줄을 하나로 못 고름: {names}"))
+
+
+def main_share_metrics(segments, stock_code, year, years, first_number):
+    """주력 품목 매출 비중 per year (center engine request 3): the main product's 합계 ÷ the 총계 row's 합계 × 100."""
+    rows = business_products(segments)
+    main, reason = _main_product(segments, year)
+    total, total_reason = _total_row_name(rows)
+    reason = f"주력 품목 확인 필요: {reason}" if reason else total_reason
+    out = []
+    for y in years:
+        if reason:
+            out.append(pd.DataFrame([{"지표": MAIN_SHARE, "값": None, "단위": "%", "계산식": MAIN_FORMULA, "입력 rid": [],
+                                      "source_id": [], "기준일": f"{y}-12-31", "상태": REVIEW, "이유": reason}],
+                                    columns=METRIC_COLUMNS))
+            continue
+        part, whole = f"품목 매출({main}, 합계)", f"품목 매출({total}, 합계)"
+        out.append(compute_metrics(rows, [MetricSpec(MAIN_SHARE, "%", f"{part} ÷ {whole} × 100", "ratio", (part, whole))],
+                                   stock_code, f"{y}-12-31"))
+    metrics = pd.concat(out, ignore_index=True)
+    metrics["metric_id"] = [f"M{n}" for n in range(first_number, first_number + len(metrics))]
+    return metrics
 
 
 def export_share_metrics(segments, stock_code, years, first_number):
@@ -270,11 +305,9 @@ def export_share_metrics(segments, stock_code, years, first_number):
     engine so its rules for missing, flagged and non-positive inputs hold. The 총계 row is the one dart_doc checks
     the table against: the product whose name contains 총계."""
     rows = business_products(segments)
-    names = rows.loc[rows["품목"].fillna("").str.contains("총계"), "품목"].drop_duplicates().tolist()
-    reason = ("II-4 매출실적 표의 품목 줄이 묶음에 없음" if rows.empty else
-              f"II-4 매출실적 표의 총계 줄을 하나로 못 고름: {names}" if len(names) != 1 else
-              "II-4 매출실적 표 총계 줄에 수출 칸이 없음 (내수·수출 구분이 없는 표)"
-              if not ((rows["품목"] == names[0]) & (rows["종류"] == "수출")).any() else "")
+    total, reason = _total_row_name(rows)
+    reason = reason or ("II-4 매출실적 표 총계 줄에 수출 칸이 없음 (내수·수출 구분이 없는 표)"
+                        if not ((rows["품목"] == total) & (rows["종류"] == "수출")).any() else "")
     out = []
     for y in years:
         if reason:
@@ -282,8 +315,8 @@ def export_share_metrics(segments, stock_code, years, first_number):
                                       "source_id": [], "기준일": f"{y}-12-31", "상태": REVIEW, "이유": reason}],
                                     columns=METRIC_COLUMNS))
             continue
-        export, total = f"품목 매출({names[0]}, 수출)", f"품목 매출({names[0]}, 합계)"
-        spec = MetricSpec(EXPORT_SHARE, "%", f"{export} ÷ {total} × 100{EXPORT_MEANING}", "ratio", (export, total))
+        export, whole = f"품목 매출({total}, 수출)", f"품목 매출({total}, 합계)"
+        spec = MetricSpec(EXPORT_SHARE, "%", f"{export} ÷ {whole} × 100{EXPORT_MEANING}", "ratio", (export, whole))
         out.append(compute_metrics(rows, [spec], stock_code, f"{y}-12-31"))
     metrics = pd.concat(out, ignore_index=True)
     metrics["metric_id"] = [f"M{n}" for n in range(first_number, first_number + len(metrics))]

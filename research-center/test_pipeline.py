@@ -464,3 +464,13 @@ def test_overseas_share_adds_every_region_but_home_and_adjustments_and_is_blank_
     assert list(got["metric_id"]) == ["M15", "M16"]
     assert got.iloc[1]["값"] == 30 and got.iloc[1]["입력 rid"] == ["r미국", "r중국", "r지역합계"]
     assert pd.isna(got.iloc[0]["값"]) and got.iloc[0]["이유"] == "연결 영업부문 지역 표가 묶음에 없음"
+
+
+def test_main_product_share_is_its_total_over_the_total_row_and_waits_for_a_main_product():
+    bundle = sales_bundle(NONGSHIM_SALES)
+    metrics = p.main_share_metrics(bundle.segments, "004370", 2025, [2024, 2025], 18)
+    assert metrics["metric_id"].tolist() == ["M18", "M19"]
+    assert metrics["입력 rid"].iloc[1][0] == "004370|품목 매출(라면, 합계)|연결|2025-12-31|" + p.DOC_SOURCE_BUSINESS
+
+    none = p.main_share_metrics(pd.DataFrame(), "004370", 2025, [2025], 18).iloc[0]
+    assert none["상태"] == c.REVIEW and none["이유"].startswith("주력 품목 확인 필요")
