@@ -23,9 +23,9 @@ import pandas as pd
 import yaml
 
 import dummy
-from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, is_blank, now_kst
-from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, excerpts,
-                      fetch_document, industry_code, industry_name, load_document, report_rcept_no, segment_sales)
+from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, is_blank, now_kst, to_number
+from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, FACT_KINDS, excerpts,
+                      fact_tables, fetch_document, industry_code, industry_name, load_document, report_rcept_no, segment_sales)
 from excerpt_check import excerpt_check
 from engine import (FIX, METRIC_COLUMNS, METRIC_SPECS, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
                     compute_metrics, load_claims, render_check, with_ids)
@@ -112,6 +112,8 @@ class Bundle:
     shares: pd.DataFrame = field(default_factory=pd.DataFrame)
     shares_error: str = ""
     dummy: pd.DataFrame = field(default_factory=pd.DataFrame)
+    facts: pd.DataFrame = field(default_factory=pd.DataFrame)
+    fact_problems: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -190,8 +192,30 @@ def build_bundle(stock_code, year, n_years, api_key):
     metrics = pd.concat([metrics, valuation_metrics(records, prices, shares, stale, year, len(metrics) + 1, owner_error)],
                         ignore_index=True)
     metrics = pd.concat([metrics, export_share_metrics(segments, stock_code, years, len(metrics) + 1)], ignore_index=True)
+    facts, fact_problems = fact_tables(root, year, api_rows)
+    sources, facts = attach_rows(sources, facts)
     return Bundle(stock_code, name, year, records, metrics, sources, segments, tuple(found), tuple(problems),
-                  code, code_problem, name_found, name_problem, prices, price_error, stale, shares, shares_error)
+                  code, code_problem, name_found, name_problem, prices, price_error, stale, shares, shares_error,
+                  facts=facts, fact_problems=tuple(fact_problems))
+
+
+def attach_rows(sources, rows):
+    """rows tagged after every existing row: their source keeps its S# when it is already listed (the II-4 rows'
+    filing text), else it gets the next S#, so no existing rid, S# or M# moves."""
+    if rows.empty:
+        return sources, rows
+    tagged = with_ids(rows)
+    key = (tagged["출처"].iloc[0], tagged["출처 URL"].iloc[0])
+    if (tagged[["출처", "출처 URL"]].apply(tuple, axis=1) != key).any():
+        raise CollectError(f"덧붙이는 줄은 출처가 하나여야 해요. 지금: {tagged['출처'].unique().tolist()}")
+    known = sources[(sources["출처"] == key[0]) & (sources["출처 URL"] == key[1])]
+    if len(known):
+        sources = sources.copy()
+        sources.loc[known.index, "줄 수"] += len(tagged)
+        return sources, tagged.assign(source_id=known["source_id"].iloc[0])
+    new, tagged = build_sources(tagged)
+    sid = f"S{len(sources) + 1}"
+    return pd.concat([sources, new.assign(source_id=sid)], ignore_index=True), tagged.assign(source_id=sid)
 
 
 def append_source(sources, collect):
@@ -282,9 +306,59 @@ def _write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
 
 
+_CITE = re.compile(r"\[([^\]]*)\]")
+
+
+def link_cited_numbers(claims, rows):
+    """(claims with blank evidence ids filled, {(claim_id, evidence index): why it stayed blank}).
+    A number cited [S#, E#] in its sentence gets the rid of the filing-table row (FACT_KINDS) of that S# with the
+    same value and unit; between several, the year written closest before the number picks one. The k-th evidence
+    with a given number is the k-th time that number appears in the sentence."""
+    facts = rows[rows["항목"].str.match("|".join(f"{re.escape(k)}\\(" for k in FACT_KINDS))] if len(rows) else rows
+    out, why = [], {}
+    for claim in claims:
+        sentence, seen, evidence = claim.get("문장") or "", {}, []
+        for i, (eid, number, unit) in enumerate(claim.get("근거") or []):
+            text = str(number or "")
+            k = seen[text] = seen.get(text, -1) + 1
+            spots = [m.start() for m in re.finditer(rf"(?<![\d.,]){re.escape(text)}(?![\d])", sentence)] if text else []
+            cite = _CITE.search(sentence, spots[k]) if eid in ("", None) and k < len(spots) else None
+            ids = [t.strip() for t in cite.group(1).split(",")] if cite else []
+            sid = next((t for t in ids if re.fullmatch(r"S\d+", t)), None)
+            if not (sid and any(re.fullmatch(r"E\d+", t) for t in ids)) or facts.empty:
+                evidence.append((eid, number, unit))
+                continue
+            value, problem = to_number(text)
+            hits = facts[(facts["source_id"] == sid) & (facts["단위"] == str(unit or "").strip())]
+            hits = hits[[not problem and abs(float(v) - value) < 1e-9 for v in hits["값"]]]
+            if len(hits) > 1:
+                years = re.findall(r"(\d{4})\s*년", sentence[:spots[k]])
+                picked = hits[hits["기준일"].str.startswith(years[-1])] if years else hits.iloc[0:0]
+                if len(picked) != 1:
+                    why[(claim.get("claim_id"), i)] = (f"발췌 표 후보 {len(hits)}줄을 {years[-1]}년으로 하나로 못 고름" if years
+                                                       else f"발췌 표 후보 {len(hits)}줄인데 문장에서 숫자 앞에 연도가 없음")
+                hits = picked
+            elif hits.empty:
+                why[(claim.get("claim_id"), i)] = f"{sid} 발췌 표 줄 중 값·단위가 같은 줄이 없음"
+            evidence.append((hits["rid"].iloc[0], number, unit) if len(hits) == 1 else (eid, number, unit))
+        out.append({**claim, "근거": evidence})
+    return out, why
+
+
+def check_linked(claims, metrics, rows):
+    """(linked claims, check_claims table) with the reason a cited filing-table number stayed blank in 이유."""
+    claims, why = link_cited_numbers(claims, rows)
+    checked = check_claims(claims, metrics, rows)
+    position = checked.groupby("claim_id", sort=False).cumcount()
+    notes = [why.get((c, i), "") for c, i in zip(checked["claim_id"], position)]
+    checked["이유"] = [f"{r}; {n}" if r and n else (n or r) for r, n in zip(checked["이유"].fillna(""), notes)]
+    return claims, checked
+
+
 def all_rows(bundle):
-    """Every shared-table row a claim may cite: financials, segments, prices, shares, a member's dummy rows."""
-    return pd.concat([t for t in (bundle.records, bundle.segments, bundle.prices, bundle.shares, bundle.dummy)
+    """Every shared-table row a claim may cite: financials, segments, prices, shares, a member's dummy rows, and the
+    market-share and price tables of the filing text."""
+    return pd.concat([t for t in (bundle.records, bundle.segments, bundle.prices, bundle.shares, bundle.dummy, bundle.facts)
                       if not t.empty],
                      ignore_index=True)
 
@@ -401,6 +475,10 @@ def bundle_text(bundle, scope=None, with_price=True):
         segments if with_segments else left_out,
         *([main_product_line(bundle)] if with_segments else []),
         *([f"자동 점검:\n{checks}"] if with_segments else []),
+        "## 사업보고서 표 (시장점유율·제품 가격·원재료 가격, 값과 단위는 표 그대로, 괄호 안은 포장 기준)",
+        *([_record_rows(bundle.facts) if not bundle.facts.empty else "(없음)",
+           *([f"자동 점검:\n" + "\n".join(f"- {p}" for p in bundle.fact_problems)] if bundle.fact_problems else [])]
+          if scope is None or scope.sections else [left_out]),
         "## 사업 설명 발췌",
         excerpt_text or ("(없음)" if scope is None or scope.sections else left_out),
         "## 출처",
@@ -816,7 +894,7 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
             started = _begin(caller, stage)
             texts = {n: _plain(state["answers"][n]) for n in (*PART_NAMES, "center")}
             claims, state["owners"], state["missed"] = _extract_claims(caller, rnd, texts, all_records, bundle.metrics)
-            state["checked"] = check_claims(claims, bundle.metrics, all_records)
+            claims, state["checked"] = check_linked(claims, bundle.metrics, all_records)
             _write_json(run_dir / "claims.json", [{**c, "파트": state["owners"].get(c["claim_id"], "알 수 없음")} for c in claims])
             render_check(state["checked"], bundle.metrics, bundle.sources, run_dir / f"check_r{rnd}.md")
             _end(caller, stage, started)
@@ -923,7 +1001,7 @@ def render_html(run_dir, bundle, specs, fragments=None):
             alone = run_dir / f"claims_{name}_r{rnd}.json"
             if alone.exists():
                 claims += _tag_alone(name, load_claims(alone), owners)
-        checked = check_claims(claims, bundle.metrics, all_rows(bundle))
+        claims, checked = check_linked(claims, bundle.metrics, all_rows(bundle))
         excerpt_texts = {e["id"]: e["글"] for e in bundle.excerpts}
         excerpt_sources = {e["source_id"] for e in bundle.excerpts if e["source_id"]}
         checked["파트"] = [specs[o].part if o in specs else "알 수 없음" for o in checked["claim_id"].map(owners)]

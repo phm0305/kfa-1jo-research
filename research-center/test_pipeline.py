@@ -439,3 +439,17 @@ def test_a_rewritten_claim_close_to_sentences_of_two_parts_gets_no_part():
              "center": "국내 라면 시장은 성숙기에 접어들어 성장률이 연 3% 안팎으로 둔화되었습니다."}
 
     assert p._owner("국내 라면 시장은 성숙기에 접어들어 성장률이 연 2~3% 안팎으로 둔화되었습니다.", texts) == "알 수 없음"
+
+
+def test_a_number_cited_with_an_excerpt_gets_the_filing_table_row_and_the_nearest_earlier_year_breaks_ties():
+    rows = pd.DataFrame([
+        {"rid": f"r{y}", "항목": "시장점유율(라면, 농심)", "값": v, "단위": "%", "기준일": f"{y}-12-31", "source_id": "S4"}
+        for y, v in ((2023, 56.0), (2024, 56.3), (2025, 56.3))])
+    claims = [{"claim_id": "C-1", "문장": "점유율은 2023년 56.0% [S4, E4], 2024년 56.3% [S4, E4], 2025년 56.3% [S4, E4]였다.",
+               "근거": [("", "56.0", "%"), ("", "56.3", "%"), ("", "56.3", "%")]},
+              {"claim_id": "C-2", "문장": "점유율은 56.3% [S4, E4]로 높다.", "근거": [("", "56.3", "%")]}]
+
+    linked, why = p.link_cited_numbers(claims, rows)
+
+    assert [e[0] for e in linked[0]["근거"]] == ["r2023", "r2024", "r2025"]
+    assert linked[1]["근거"][0][0] == "" and "연도가 없음" in why[("C-2", 0)]

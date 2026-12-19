@@ -287,6 +287,7 @@ def test_part_questions_stay_the_same_when_only_the_run_date_changes(monkeypatch
     monkeypatch.setattr(p, "load_document", lambda path: None)
     monkeypatch.setattr(p, "segment_sales", lambda root, year, rows: (pd.DataFrame(), [], []))
     monkeypatch.setattr(p, "excerpts", lambda *args: [])
+    monkeypatch.setattr(p, "fact_tables", lambda *args: (pd.DataFrame(), []))
     monkeypatch.setattr(p, "industry_code", lambda code, key: "10790")
     monkeypatch.setattr(p, "price_records", lambda *args: closes)
     monkeypatch.setattr(p, "share_records", lambda *args: shares)

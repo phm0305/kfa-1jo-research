@@ -23,6 +23,7 @@ sys.path[:0] = [str(ROOT / "engine"), str(ROOT / "research-center")]
 import pandas as pd  # noqa: E402
 
 from engine import _complete_rid  # noqa: E402
+from pipeline import link_cited_numbers  # noqa: E402
 from web_report import DATA_BLOCK, _fill_block  # noqa: E402
 
 VERIFIER = ROOT / "verifier" / "maesu-objection"
@@ -57,13 +58,19 @@ def _report_date(run_dir):
     return max(times)[:10]
 
 
+def linked_claims(run_dir):
+    """claims.json with blank evidence ids filled from [S#, E#] citations, as the number check fills them."""
+    rows = pd.DataFrame(json.loads((run_dir / "bundle.json").read_text(encoding="utf-8"))["rows"])
+    return link_cited_numbers(json.loads((run_dir / "claims.json").read_text(encoding="utf-8")), rows)[0]
+
+
 def to_report(run_dir):
     """(verifier report.json dict, {short id: our rid or M#}). Rows get short ids R-1.. so the verifier's formulas
     never have to parse our rids, which contain '|' and spaces. Each metric also becomes a row, because the
     verifier's evidence table reads only data rows and skips a claim's M# evidence."""
     data, bundle = report_json(run_dir), json.loads((run_dir / "bundle.json").read_text(encoding="utf-8"))
-    claims = json.loads((run_dir / "claims.json").read_text(encoding="utf-8"))
     rows = pd.DataFrame(bundle["rows"])
+    claims = linked_claims(run_dir)
     short = {rid: f"R-{n}" for n, rid in enumerate([*rows["rid"], *(m["metric_id"] for m in bundle["metrics"])], 1)}
 
     def ref(evidence_id):
@@ -138,7 +145,7 @@ def summary_by_part(run_dir, model=""):
     read = lambda name: json.loads((out / name).read_text(encoding="utf-8"))
     rid_map, ev, report = read("rid_map.json"), read("evaluation.json"), read("report.json")
     judge = read("judge.json")
-    claims = json.loads((run_dir / "claims.json").read_text(encoding="utf-8"))
+    claims = linked_claims(run_dir)
     texts = {o["objection_id"]: o for o in read("prosecutor.json")["objections"]}
     for path in out.glob("juror_*.json"):
         extra = json.loads(path.read_text(encoding="utf-8")).get("extra_objection")

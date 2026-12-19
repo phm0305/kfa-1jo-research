@@ -7,7 +7,7 @@ Run from the repo root: py -B -m pytest research-center/test_dart_doc.py -q
 import pandas as pd
 
 import collect as c
-from dart_doc import NO_TABLE, NOT_IN_TABLE, excerpts, industry_name, load_document, segment_sales
+from dart_doc import NO_TABLE, NOT_IN_TABLE, excerpts, fact_tables, industry_name, load_document, segment_sales
 
 URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20260311000001"
 
@@ -128,3 +128,36 @@ def test_a_segment_table_becomes_product_sales_only_when_a_label_names_products(
     assert set(segments["상태"]) == {c.PASSED}
     assert any("품목·제품별인지 확인 못 함" in p for p in problems)
     assert [f["제목"] for f in failed][0] == "연결 주석 영업부문 표 (당기, 분류 모름)"
+
+
+def test_share_and_price_tables_become_yearly_rows_with_the_box_in_the_name_and_a_mixed_unit_table_none(tmp_path):
+    # shapes from the 2025 filings: Nongshim's shares (years as rows) and prices (box in brackets), Ottogi's mixed unit
+    path = tmp_path / "doc.xml"
+    path.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<DOCUMENT>
+<SECTION-2><TITLE AASSOCNOTE="L-0-2-2-L1">2. 주요 제품</TITLE>
+<P>나. 주요 제품 등의 가격변동추이</P>
+<TABLE><TR><TD>(단위 : 원)</TD></TR></TABLE>
+<TABLE><TR><TD>품 목</TD><TD>제62기</TD><TD>제61기</TD></TR>
+<TR><TD>신라면</TD><TD>29,040(120g*5*8)</TD><TD>27,588(120g*5*8)</TD></TR></TABLE>
+<P>2. 주요 제품군의 가격 변동 추이</P>
+<TABLE><TR><TD>(단위: 원,KG,EA)</TD></TR></TABLE>
+<TABLE><TR><TD>품목그룹명</TD><TD>2025년 1~12월</TD></TR><TR><TD>소스(KG)</TD><TD>4,095</TD></TR></TABLE>
+</SECTION-2>
+<SECTION-2><TITLE AASSOCNOTE="L-0-2-7-L1">7. 기타</TITLE>
+<P>면류 시장점유율(주요 4개사 100% 기준) (금액기준 %)</P>
+<TABLE><TR><TD>기간</TD><TD>구분</TD><TD>농심</TD><TD>비고</TD></TR>
+<TR><TD>2025년</TD><TD>라면</TD><TD>56.3</TD><TD>-</TD></TR>
+<TR><TD>2024년</TD><TD>라면</TD><TD>56.3</TD><TD>-</TD></TR></TABLE>
+</SECTION-2>
+</DOCUMENT>""", encoding="utf-8")
+
+    rows, problems = fact_tables(load_document(path), 2025, api_rows())
+
+    got = {(r["항목"], r["기준일"]): (r["값"], r["단위"]) for _, r in rows.iterrows()}
+    assert got == {("제품 가격(신라면, 120g*5*8)", "2025-12-31"): (29040, "원"),
+                   ("제품 가격(신라면, 120g*5*8)", "2024-12-31"): (27588, "원"),
+                   ("시장점유율(라면, 농심)", "2025-12-31"): (56.3, "%"),
+                   ("시장점유율(라면, 농심)", "2024-12-31"): (56.3, "%")}
+    assert any("단위를 하나로 못 정함 (원,KG,EA)" in p for p in problems)
+    assert "원재료 가격 표를 못 찾음" in problems

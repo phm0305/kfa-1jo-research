@@ -9,6 +9,7 @@ Expects engine/ on sys.path. Member-facing messages are Korean on purpose.
     fetch_document()  사업보고서 원문을 받아 data/dart_doc/<접수번호>/ 에 저장해요 (있으면 다시 안 받아요)
     segment_sales()   영업부문 표(연결 주석)와 매출실적 표(II-4)를 공통 표 줄로 바꾸고 합계를 점검해요
     excerpts()        "II. 사업의 내용" 중 지정한 절의 글을 글자 수 상한까지 잘라 와요
+    fact_tables()     "II. 사업의 내용"의 시장점유율·제품 가격·원재료 가격 표를 연도별 공통 표 줄로 바꿔요
     industry_code()   DART 기업개황에서 업종코드(KSIC)를 받아요 (업종명은 DART가 주지 않아요)
     industry_name()   업종코드의 이름을 data/ksic/의 분류표(한국표준산업분류 11차)에서 찾아요
 """
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from collect import DART_URL, REVIEW, CollectError, _dart_status, collect_table, dart_corp, http_get, to_number
+from collect import DART_URL, NULL_TOKENS, REVIEW, CollectError, _dart_status, collect_table, dart_corp, http_get, to_number
 
 COMPANY_SOURCE = "DART 기업개황 API"
 KSIC_DIR = Path(__file__).resolve().parent.parent / "data" / "ksic"
@@ -333,6 +334,117 @@ def segment_sales(root, year, records):
     segments = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     return segments, problems, [{"절": None, "제목": t, "글": g, "출처": DOC_SOURCE_BUSINESS, "출처 URL": url,
                                  "잘린 글자 수": 0} for t, g in failed]
+
+
+FACT_KINDS = {"시장점유율": re.compile(r"시장\s*점유율"), "원재료 가격": re.compile(r"원재료.*가격\s*변동"),
+              "제품 가격": re.compile(r"제품.*가격\s*변동")}
+_KISU = re.compile(r"제\s*(\d+)\s*(?:\(\S*\))?\s*기")
+_YEAR = re.compile(r"(\d{4})\s*년")
+_FULL_YEAR = re.compile(r"1\s*월?\s*~\s*12\s*월")
+# "29,040(120g*5*8)": the price of one box, the box written in brackets (industry engine request 8).
+_FACT_VALUE = re.compile(r"^([△▲-]?\d[\d,]*(?:\.\d+)?)\s*(%?)\s*(?:\((.+)\))?$")
+
+
+def _period(header, year, top_kisu):
+    """The year a column or row header names, or None for a quarter, a month or anything else."""
+    if m := _KISU.search(header):
+        return year - (top_kisu - int(m.group(1)))
+    if (m := _YEAR.search(header)) and not re.search(r"분기|반기", header) and (
+            "월" not in header or _FULL_YEAR.search(header)):
+        return int(m.group(1))
+    return None
+
+
+def _fact_value(cell):
+    """(number, box or "", is %) for a value cell, None for a blank, False for a cell that is not a number."""
+    text = cell.strip()
+    if text.lower() in NULL_TOKENS:
+        return None
+    m = _FACT_VALUE.match(text)
+    if not m:
+        return False
+    number = _number(m.group(1).replace("△", "-").replace("▲", "-"))
+    return False if number is None else (number, (m.group(3) or "").strip(), bool(m.group(2)))
+
+
+def _fact_rows(kind, grid, unit, year):
+    """(rows, problem) for one table: years as columns (most tables) or as the first label column (Nongshim's shares)."""
+    values = [[_fact_value(c) for c in row] for row in grid]
+    data_start = next((i for i, row in enumerate(values) if any(v for v in row[1:])), None)
+    if data_start is None:
+        return [], "숫자 칸이 없음"
+    first = min(next(j for j, v in enumerate(values[i]) if j and v) for i in range(data_start, len(grid))
+                if any(v for v in values[i][1:]))
+    top_kisu = max((int(m.group(1)) for row in grid for c in row if (m := _KISU.search(c))), default=0)
+    # A row of all blanks (Nongshim's 소맥 국내: - - -) comes before the first number, so data starts after the
+    # last row that names years, not at the first number.
+    named = [i for i in range(data_start) if any(_period(c, year, top_kisu) for c in grid[i][first:])]
+    data_start = named[-1] + 1 if named else data_start
+    header, data = grid[:data_start], grid[data_start:]
+    by_row = [_period(r[0], year, top_kisu) for r in data]
+    if all(by_row):
+        names = [_key(c) for c in header[-1][first:]] if header else []
+        cells = [(y, [*dict.fromkeys(c for c in r[1:first] if c.strip())], n, cell)
+                 for y, r in zip(by_row, data) for n, cell in zip(names, r[first:])]
+    else:
+        columns = [_period(c, year, top_kisu) for c in (header[-1][first:] if header else [])]
+        if not any(columns):
+            return [], f"연 단위 칸이 없음 (칸 이름: {header[-1][first:] if header else []})"
+        cells = [(y, [*dict.fromkeys(c for c in r[:first] if c.strip())], "", cell)
+                 for r in data for y, cell in zip(columns, r[first:]) if y]
+    rows = []
+    for y, labels, column, cell in cells:
+        value = _fact_value(cell)
+        if value is None:
+            continue
+        if value is False:
+            return [], f"숫자로 못 읽는 칸: {cell}"
+        number, box, percent = value
+        cell_unit = "%" if percent or kind == "시장점유율" else unit
+        if not cell_unit or "," in cell_unit:
+            return [], f"단위를 하나로 못 정함 ({unit})"
+        name = ", ".join(" ".join(l.split()) for l in [*labels, *([column] if column else [])])
+        rows.append({"항목": f"{kind}({name}{', ' + box if box else ''})", "값": number, "단위": cell_unit,
+                     "기준일": f"{y}-12-31"})
+    return rows, ""
+
+
+def fact_tables(root, year, records):
+    """(records, problems) for the market-share, product-price and raw-material-price tables of II. 사업의 내용.
+    A table is the one right after a heading naming its kind; a table read only partly gives no rows at all."""
+    rcept_no = report_rcept_no(records, year)
+    found, problems = {k: 0 for k in FACT_KINDS}, []
+    rows = []
+    for section in root.iter():
+        title = section.find("TITLE") if section.tag.startswith("SECTION") else None
+        if title is None or not re.fullmatch(r"L-0-2-\d+-L1", title.get("AASSOCNOTE") or ""):
+            continue
+        heading, unit = "", None
+        for el in section.iter():
+            if el.tag in ("P", "TITLE") and (text := _text(el)):
+                heading = text
+                unit = (m.group(1) if (m := _UNIT.search(text)) else None) or unit
+            elif el.tag == "TABLE":
+                grid = _grid(el)
+                unit = next((m.group(1) for row in grid[:2] for c in row if (m := _UNIT.search(c))), unit)
+                kind = next((k for k, rx in FACT_KINDS.items() if rx.search(heading)), None)
+                if kind and any(v for row in grid for v in map(_fact_value, row[1:])):
+                    found[kind] += 1
+                    got, problem = _fact_rows(kind, grid, unit, year)
+                    if problem:
+                        problems.append(f"{kind} 표 ({heading[:40]}): {problem}. 줄로 만들지 않음")
+                    rows += got
+    problems += [f"{k} 표를 못 찾음" for k, n in found.items() if not n]
+    if not rows:
+        return pd.DataFrame(), problems
+    table = pd.DataFrame(rows).drop_duplicates()
+    clash = table.duplicated(["항목", "기준일"], keep=False)
+    if clash.any():
+        problems.append(f"같은 항목·연도에 값이 둘 이상이라 뺌: {sorted(set(table.loc[clash, '항목']))}")
+        table = table[~clash]
+    out, _ = _to_records(table.to_dict("records"), [], source=DOC_SOURCE_BUSINESS, reliability="중",
+                         url=f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}", rcept_no=rcept_no, records=records)
+    return out, problems
 
 
 def _blocks(el):
