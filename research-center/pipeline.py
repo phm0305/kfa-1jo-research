@@ -410,9 +410,31 @@ def link_cited_numbers(claims, rows):
     return out, why
 
 
+_CODE_WORD = re.compile(r"(업종\s*코드|산업\s*(분류\s*)?코드|분류\s*코드|KSIC|표준산업분류)[^\d.,;]{0,8}$")
+
+
+def drop_code_numbers(claims):
+    """Claims without evidence numbers that are classification codes (center engine request 4): a number whose
+    sentence names a code right before it, as in "업종코드는 108 [S6]". A claim left with no number is dropped,
+    because the claim extractor only reports sentences with numbers."""
+    out = []
+    for claim in claims:
+        sentence, seen, kept = claim.get("문장") or "", {}, []
+        for evidence in claim.get("근거") or []:
+            text = str(evidence[1] or "")
+            k = seen[text] = seen.get(text, -1) + 1
+            spots = [m.start() for m in re.finditer(rf"(?<![\d.,]){re.escape(text)}(?![\d])", sentence)] if text else []
+            if not (k < len(spots) and _CODE_WORD.search(sentence[:spots[k]])):
+                kept.append(evidence)
+        if kept or not claim.get("근거"):
+            out.append({**claim, "근거": kept})
+    return out
+
+
 def check_linked(claims, metrics, rows):
-    """(linked claims, check_claims table) with the reason a cited filing-table number stayed blank in 이유."""
-    claims, why = link_cited_numbers(claims, rows)
+    """(linked claims, check_claims table) with the reason a cited filing-table number stayed blank in 이유.
+    Classification codes are taken out first, so they are never checked as numbers."""
+    claims, why = link_cited_numbers(drop_code_numbers(claims), rows)
     checked = check_claims(claims, metrics, rows)
     position = checked.groupby("claim_id", sort=False).cumcount()
     notes = [why.get((c, i), "") for c, i in zip(checked["claim_id"], position)]

@@ -474,3 +474,12 @@ def test_main_product_share_is_its_total_over_the_total_row_and_waits_for_a_main
 
     none = p.main_share_metrics(pd.DataFrame(), "004370", 2025, [2025], 18).iloc[0]
     assert none["상태"] == c.REVIEW and none["이유"].startswith("주력 품목 확인 필요")
+
+
+def test_an_industry_code_is_not_a_number_to_check_but_the_same_digits_elsewhere_are():
+    claims = [{"claim_id": "C-2", "문장": "업종코드는 108 [S6]이며 기타 식품 제조업이다.", "근거": [("", "108", "")]},
+              {"claim_id": "C-3", "문장": "KSIC 코드 108 기업으로, 공장 108곳을 둔다.", "근거": [("", "108", ""), ("", "108", "곳")]}]
+
+    kept = p.drop_code_numbers(claims)
+
+    assert [c["claim_id"] for c in kept] == ["C-3"] and kept[0]["근거"] == [("", "108", "곳")]

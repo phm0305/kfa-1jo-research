@@ -23,7 +23,7 @@ sys.path[:0] = [str(ROOT / "engine"), str(ROOT / "research-center")]
 import pandas as pd  # noqa: E402
 
 from engine import _complete_rid  # noqa: E402
-from pipeline import link_cited_numbers  # noqa: E402
+from pipeline import drop_code_numbers, link_cited_numbers  # noqa: E402
 from web_report import DATA_BLOCK, _fill_block  # noqa: E402
 
 VERIFIER = ROOT / "verifier" / "maesu-objection"
@@ -59,9 +59,9 @@ def _report_date(run_dir):
 
 
 def linked_claims(run_dir):
-    """claims.json with blank evidence ids filled from [S#, E#] citations, as the number check fills them."""
+    """claims.json as the number check sees it: classification codes taken out, blank ids filled from [S#, E#]."""
     rows = pd.DataFrame(json.loads((run_dir / "bundle.json").read_text(encoding="utf-8"))["rows"])
-    return link_cited_numbers(json.loads((run_dir / "claims.json").read_text(encoding="utf-8")), rows)[0]
+    return link_cited_numbers(drop_code_numbers(json.loads((run_dir / "claims.json").read_text(encoding="utf-8"))), rows)[0]
 
 
 def to_report(run_dir):
