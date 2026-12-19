@@ -269,7 +269,11 @@ def _main_product(segments, year):
                 & ~rows["품목"].fillna("").str.contains("|".join(NOT_A_PRODUCT)) & ~rows["값"].map(is_blank)]
     if real.empty:
         return "", f"II-4 매출실적 표에 {year}년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)"
-    return real.loc[real["값"].astype(float).idxmax(), "품목"], ""
+    # A table that failed its checks may have misread columns, so its largest row is not trusted as the main product.
+    checked = real[real["상태"] != REVIEW]
+    if checked.empty:
+        return "", f"II-4 매출실적 표가 자동 점검을 통과하지 못해 품목 줄이 모두 확인 필요 ({real['비고'].iloc[0][:80]})"
+    return checked.loc[checked["값"].astype(float).idxmax(), "품목"], ""
 
 
 def _total_row_name(rows):

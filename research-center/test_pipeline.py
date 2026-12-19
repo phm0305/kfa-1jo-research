@@ -393,6 +393,11 @@ def test_the_chart_follows_the_largest_real_product_and_says_why_when_there_is_n
     assert p.main_product(leftovers) == ("", "II-4 매출실적 표에 2025년 합계 값이 있는 품목이 없음 (합계·총계·소계·에누리·기타 줄은 뺌)")
     assert p.main_product(fake_bundle("004370", 2025, 2, "key"))[1] == "II-4 매출실적 표의 품목 줄이 묶음에 없음"
 
+    flagged = sales_bundle(NONGSHIM_SALES)
+    flagged.segments["상태"], flagged.segments["비고"] = c.REVIEW, "⚠ 자동 점검: 2025 II-4 매출 총계 줄을 못 찾음"
+    name, why = p.main_product(flagged)
+    assert name == "" and why.startswith("II-4 매출실적 표가 자동 점검을 통과하지 못해") and "총계 줄을 못 찾음" in why
+
 
 def test_export_share_is_a_checkable_metric_from_the_total_row_and_blank_with_a_reason_without_exports():
     bundle = sales_bundle(NONGSHIM_SALES)
