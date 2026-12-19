@@ -1,0 +1,249 @@
+<div data-panel="valuation">
+  <div class="panel-head">
+    <h2 id="h-valuation">밸류에이션</h2>
+    <span id="val-period" class="small muted"></span>
+  </div>
+  <p id="val-data-note" class="small muted" hidden></p>
+  <div class="method" id="val-headline"></div>
+
+  <div class="two-col">
+    <div>
+      <h3>현재 시장 배수</h3>
+      <div id="val-market" class="table-wrap"></div>
+      <div id="val-market-notes"></div>
+    </div>
+    <div>
+      <h3>주가 추이</h3>
+      <svg id="val-price-chart" class="chart" viewBox="0 0 560 220" role="img" aria-label="주가 추이"></svg>
+      <div id="val-price-notes"></div>
+    </div>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <h3>자기 과거 배수</h3>
+      <div id="val-history" class="table-wrap"></div>
+      <div id="val-history-notes"></div>
+    </div>
+    <div>
+      <h3>동종기업 배수</h3>
+      <div id="val-peers" class="table-wrap"></div>
+      <div id="val-peers-notes"></div>
+    </div>
+  </div>
+
+  <div>
+    <h3>평가모형 판정</h3>
+    <div id="val-models" class="table-wrap"></div>
+    <div id="val-models-notes"></div>
+  </div>
+
+  <div>
+    <h3>Bear / Base / Bull 실적 전망</h3>
+    <div id="val-forecast" class="table-wrap"></div>
+    <div id="val-forecast-notes"></div>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <h3>시나리오별 주당가치</h3>
+      <div id="val-values" class="table-wrap"></div>
+      <div id="val-values-notes"></div>
+    </div>
+    <div>
+      <h3>주력 모형 민감도 (Base)</h3>
+      <div id="val-sensitivity" class="table-wrap"></div>
+      <div id="val-sensitivity-notes"></div>
+    </div>
+  </div>
+
+  <div>
+    <h3>분석 본문</h3>
+    <div id="val-analysis"></div>
+  </div>
+  <script>
+    const $ = (id) => root.querySelector("#" + id);
+    const { summary, valuation, meta } = data;
+    const details = "details" in valuation ? valuation.details ?? {} : {};
+    const notesOf = "notes" in details && details.notes ? details.notes : {};
+    const note = (key) => key in notesOf && notesOf[key] ? notesOf[key] : "";
+    const optional = (key) => key in details && Array.isArray(details[key]) ? details[key] : [];
+    const isBlank = (value) => value === null || value === undefined || value === "";
+    const NO_PRICE = "유효한 종가 없음(실행일 기준 7일 이내 확정 종가 미확보)";
+
+    // 빈 칸은 "n/a + 각주 번호", 이유는 표 아래 각주. 같은 이유는 번호 하나로 묶는다.
+    const footnotes = () => {
+      const reasons = [];
+      const na = (reason) => {
+        let index = reasons.indexOf(reason);
+        if (index < 0) { reasons.push(reason); index = reasons.length - 1; }
+        return { na: index + 1 };
+      };
+      const html = (extra) => {
+        const lines = reasons.map((reason, i) => "<sup>" + (i + 1) + "</sup> " + ui.esc(reason));
+        if (extra) lines.push(ui.esc(extra));
+        return lines.length ? '<p class="small muted">' + lines.join("<br>") + "</p>" : "";
+      };
+      return { na, html };
+    };
+    const cellHtml = (cell, generic) => {
+      if (cell && typeof cell === "object" && "na" in cell) return '<span class="muted">n/a</span><sup>' + cell.na + "</sup>";
+      if (cell && typeof cell === "object" && "html" in cell) return cell.html;
+      if (isBlank(cell)) return cellHtml(generic(), generic);
+      return ui.esc(String(cell));
+    };
+    const ROLE_COLOR = { "주력": "up", "보조": "hold", "후보": "hold", "보류": "down" };
+    const verdict = (value) => ({ html: '<span class="pill ' + (ROLE_COLOR[value] || "hold") + '">' + ui.esc(value) + "</span>" });
+    const table = (headers, rows, notes, numeric = []) => {
+      const generic = () => notes.na("값 미전달");
+      return "<table><thead><tr>" + headers.map(h => '<th scope="col">' + ui.esc(h) + "</th>").join("") +
+        "</tr></thead><tbody>" + rows.map(row => "<tr>" + row.map((cell, index) =>
+          index === 0 ? '<th scope="row">' + cellHtml(cell, generic) + "</th>"
+            : "<td" + (numeric.includes(index) ? ' class="num"' : "") + ">" + cellHtml(cell, generic) + "</td>"
+        ).join("") + "</tr>").join("") + "</tbody></table>";
+    };
+    const readRows = (key, width) => optional(key).filter(row => Array.isArray(row) && row.length === width);
+    const render = (id, headers, rows, notes, numeric, extra) => {
+      $(id).innerHTML = table(headers, rows, notes, numeric);
+      $(id + "-notes").innerHTML = notes.html(extra);
+    };
+    const scenarios = ["Bear", "Base", "Bull"];
+
+    // 기준일
+    const period = [];
+    if (meta.as_of) period.push("재무 기준일 " + meta.as_of);
+    if (summary.price_as_of) period.push("종가 기준일 " + summary.price_as_of);
+    $("val-period").textContent = period.join(" · ");
+    if ("source_note" in details && details.source_note) {
+      $("val-data-note").textContent = details.source_note;
+      $("val-data-note").hidden = false;
+    }
+
+    // 4쪽 글: 소제목별 글. "모형 판정"은 표로, 나머지는 본문으로 쓴다.
+    const page = "pages" in data && "4" in data.pages ? data.pages["4"] : { "본문": valuation.conclusion };
+    const pageText = Object.values(page).map(content => content || "").join("\n");
+
+    // 핵심 산식 한 줄
+    $("val-headline").textContent = "headline" in details && details.headline
+      ? details.headline
+      : "Base 주당가치: 확정 목표 배수와 선행 실적이 전달되면 '선행 EPS × 목표 PER = 주당가치'로 표시됩니다.";
+
+    // 현재 시장 배수: 엔진 지표(key_metrics) → 없으면 숫자 대조를 거친 4쪽 글에서 같은 지표 ID(M#)가 붙은 값.
+    const priceSource = summary.price_source;
+    const isDummy = !!priceSource && data.sources.some(source =>
+      source.id === priceSource && String(source.name).includes("더미"));
+    const metrics = new Map(data.key_metrics.map(item => [item.label.split(" (")[0], item]));
+    const fromText = (label, unit) => {
+      const pattern = new RegExp(label + "[^\\d\\n]{0,12}?([\\d,]+(?:\\.\\d+)?)\\s*(?:억\\s*)?" + unit + "\\s*\\((M\\d+)\\)");
+      const hit = pageText.match(pattern);
+      if (!hit) return null;
+      const scale = /억/.test(hit[0]) ? 1e8 : 1;
+      return { value: Number(hit[1].replace(/,/g, "")) * scale, unit, id: hit[2] };
+    };
+    const metricOf = (label, unit) => {
+      const item = metrics.get(label);
+      if (item && typeof item.value === "number" && Number.isFinite(item.value)) {
+        return { value: item.value, unit: item.unit || unit, id: (item.label.match(/\((M\d+)\)/) || [])[1] || "" };
+      }
+      return fromText(label, unit);
+    };
+    const show = (label, found) => label === "시가총액" ? ui.fmt(found.value / 1e8, 0) + "억 원"
+      : found.unit === "배" ? ui.fmt(found.value, 2) + "배" : ui.fmt(found.value, 0) + "원";
+    const marketNotes = footnotes();
+    const priceDependent = ["시가총액", "PER", "PBR"];
+    const market = [[isDummy ? "기준 종가 (더미)" : "기준 종가",
+      typeof summary.current_price === "number" ? ui.fmt(summary.current_price, 0) + "원" : marketNotes.na(NO_PRICE),
+      priceSource ? { html: ui.srcTag(priceSource) } : ""]];
+    // details.market: [{label, value, unit, id}] 이 있으면 그 값을 먼저 쓴다(엔진 요청 0번 2순위의 전달 형식).
+    const given = new Map(optional("market").filter(m => m && "label" in m && typeof m.value === "number")
+      .map(m => [m.label, { value: m.value, unit: "unit" in m ? m.unit : "", id: "id" in m ? m.id : "" }]));
+    for (const [label, unit] of [["EPS", "원"], ["BPS", "원"], ["시가총액", "원"], ["PER", "배"], ["PBR", "배"]]) {
+      const found = given.get(label) || metricOf(label, unit);
+      const name = label + (isDummy && priceDependent.includes(label) ? " (더미)" : "");
+      market.push(found ? [name, show(label, found), found.id]
+        : [name, marketNotes.na(priceDependent.includes(label) && typeof summary.current_price !== "number"
+            ? NO_PRICE : "엔진 계산값 미전달"), ""]);
+    }
+    render("val-market", ["지표", "값", "근거"], market, marketNotes, [1],
+      note("market") || "PER = 종가 ÷ EPS, PBR = 종가 ÷ BPS. EPS·BPS는 직전 사업연도 지배주주 귀속분 ÷ 연말 유통보통주식수, 시가총액은 발행보통주식수 기준.");
+
+    // 주가 추이
+    const priceNotes = footnotes();
+    const prices = optional("price_series")
+      .filter(point => point && "date" in point && "close" in point && typeof point.close === "number" && point.close > 0)
+      .map(point => ({ period: point.date, value: point.close }));
+    if (prices.length >= 2) {
+      ui.drawLine($("val-price-chart"), prices);
+    } else {
+      $("val-price-chart").style.display = "none";
+      priceNotes.na("거래일별 종가 시계열 미연동");
+      $("val-price-notes").innerHTML = '<p class="small"><span class="muted">n/a</span><sup>1</sup></p>';
+    }
+    $("val-price-notes").insertAdjacentHTML("beforeend", priceNotes.html(note("price")));
+
+    // 자기 과거 배수
+    const historyNotes = footnotes();
+    const history = readRows("history", 4);
+    const historyReason = "과거 연도 지배주주순이익·지배주주자본 미연동(연말 종가는 연동됨)";
+    render("val-history", ["연도", "연말 종가", "PER", "PBR"],
+      history.length ? history : [["최근 3년", historyNotes.na(historyReason), historyNotes.na(historyReason), historyNotes.na(historyReason)]],
+      historyNotes, [1, 2, 3], note("history"));
+
+    // 동종기업
+    const peerNotes = footnotes();
+    const peers = readRows("peers", 4);
+    const peerReason = "동일 실적기간·동일 거래일 종가 기준의 국내 상장 비교기업 자료 미연동";
+    render("val-peers", ["기업", "PER", "PBR", "ROE"],
+      peers.length ? peers : [["비교 표본 없음", peerNotes.na(peerReason), peerNotes.na(peerReason), peerNotes.na(peerReason)]],
+      peerNotes, [1, 2, 3], note("peers"));
+
+    // 평가모형 판정: details → 4쪽 "모형 판정" 소제목("모형 | 판정 | 근거" 줄) → 표 틀만.
+    const modelNotes = footnotes();
+    const MODELS = ["PER", "PBR", "EV/EBITDA", "DCF", "PSR"];
+    let models = readRows("models", 3);
+    if (!models.length && "모형 판정" in page && page["모형 판정"]) {
+      const parsed = new Map(page["모형 판정"].split("\n")
+        .map(line => line.replace(/^\s*-\s*/, "").split("|").map(part => part.trim()))
+        .filter(parts => parts.length >= 3 && MODELS.includes(parts[0]))
+        .map(parts => [parts[0], [parts[0], parts[1], parts.slice(2).join(" | ")]]));
+      models = MODELS.map(name => parsed.get(name) || [name, "", ""]);
+    }
+    // 공통 CSS는 첫 칸만 왼쪽 정렬이라, 근거 문장은 모형 이름 아래 첫 칸에 둔다.
+    const modelCell = (name, basis) => ({ html: "<strong>" + ui.esc(name) + "</strong>" +
+      (isBlank(basis) ? "" : '<br><span class="small muted">' + ui.esc(basis) + "</span>") });
+    models = models.length
+      ? models.map(([name, role, basis]) => [modelCell(name, basis), isBlank(role) ? modelNotes.na("판정 미전달") : verdict(role)])
+      : MODELS.map(name => [modelCell(name, ""), modelNotes.na("표 형식 판정 미전달. 모형별 판단은 분석 본문 참조")]);
+    render("val-models", ["모형 · 근거", "판정"], models, modelNotes, [], note("models"));
+
+    // 실적 전망
+    const forecastNotes = footnotes();
+    const forecast = readRows("forecast", 5);
+    const forecastReason = "선행 실적 계산 미연동(자체 전망 가정을 코드가 계산하는 경로 준비 중)";
+    render("val-forecast", ["시나리오", "가정 (매출 성장률 · 영업이익률)", "매출(억 원)", "영업이익(억 원)", "EPS(원)"],
+      forecast.length ? forecast : scenarios.map(name => [name, ...[0, 0, 0, 0].map(() => forecastNotes.na(forecastReason))]),
+      forecastNotes, [2, 3, 4], note("forecast"));
+
+    // 시나리오별 주당가치
+    const valueNotes = footnotes();
+    const values = readRows("values", 3);
+    render("val-values", ["시나리오", "PER 기준 (괴리율)", "PBR 기준 (괴리율)"],
+      values.length ? values : scenarios.map(name => [name,
+        valueNotes.na("센터장 확정 목표 배수 미전달"), valueNotes.na("센터장 확정 목표 배수 미전달")]),
+      valueNotes, [1, 2], note("values"));
+
+    // 민감도
+    const sensNotes = footnotes();
+    const sensitivity = readRows("sensitivity", 3);
+    render("val-sensitivity", ["변경한 가정", "주당가치", "Base 대비"],
+      sensitivity.length ? sensitivity : [["—", sensNotes.na("Base 주당가치 미산출"), sensNotes.na("Base 주당가치 미산출")]],
+      sensNotes, [1, 2], note("sensitivity"));
+
+    // 분석 본문: 첫 문장은 보이게, 나머지는 접어 둔다(표가 같은 숫자를 이미 보여 줌).
+    const clean = (content) => content.split("\n").filter(line => !/^\s*(?:-\s*)?표 필요\s*[:：]/.test(line)).join("\n");
+    const body = clean(("본문" in page && page["본문"]) || valuation.conclusion || "");
+    const [lead, ...rest] = body.split("\n");
+    $("val-analysis").innerHTML = (lead ? ui.card(lead, "4쪽 밸류에이션") : "") +
+      (rest.join("\n").trim() ? "<details><summary class=\"small\">근거와 해석 펼치기</summary>" + ui.card(rest.join("\n"), "4쪽 밸류에이션") + "</details>" : "");
+  </script>
+</div>
