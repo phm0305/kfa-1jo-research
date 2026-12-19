@@ -48,6 +48,7 @@ PART_NAMES = ("industry", "company", "valuation")
 # app.py reads these line prefixes from the run's output; keep them in step with its STAGES.
 STAGE_START, STAGE_END = "▶ 단계 시작:", "■ 단계 끝:"
 OWNER_SIMILARITY = 0.9
+OWNER_MARGIN = 0.03
 # Parts whose question carries the close and the metrics built on it. A close changes every trading day, so any other
 # part given it would be asked again daily; center gets no data block, only the parts' text.
 PRICE_PARTS = ("valuation",)
@@ -591,10 +592,17 @@ def _owner(claim_text, texts):
     if exact or not sentence:
         return exact or "알 수 없음"
     # The extractor sometimes rewrites a word while copying a sentence (면류 -> 라면 gave 0.99 on 2026-12-19),
-    # so a sentence of one text at least OWNER_SIMILARITY alike still names its owner.
-    score, name = max((difflib.SequenceMatcher(None, sentence, _norm(piece)).ratio(), name)
-                      for name, text in texts.items() for piece in re.split(r"\n|(?<=다\.)", text) if piece.strip())
-    return name if score >= OWNER_SIMILARITY else "알 수 없음"
+    # so a sentence of one text at least OWNER_SIMILARITY alike still names its owner, unless another text's
+    # sentence is within OWNER_MARGIN of it, where the choice would be a guess.
+    best = {}
+    for name, text in texts.items():
+        for piece in re.split(r"\n|(?<=다\.)", text):
+            if piece.strip():
+                best[name] = max(best.get(name, 0), difflib.SequenceMatcher(None, sentence, _norm(piece)).ratio())
+    ranked = sorted(best.items(), key=lambda kv: kv[1], reverse=True)
+    if not ranked or ranked[0][1] < OWNER_SIMILARITY or (len(ranked) > 1 and ranked[0][1] - ranked[1][1] < OWNER_MARGIN):
+        return "알 수 없음"
+    return ranked[0][0]
 
 
 def _count_numbers(text):

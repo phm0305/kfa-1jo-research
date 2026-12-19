@@ -432,3 +432,10 @@ def test_a_claim_belongs_to_the_text_that_has_its_sentence_even_with_one_word_re
     assert p._owner("농심의 2025년 매출액은 3조 5,143억원입니다.", texts) == "company"
     assert p._owner("국내 라면 및 스낵 산업은 내수소비형 성숙 산업으로 인구 감소에 따른 양적 성장이 둔화되고 있습니다.", texts) == "industry"
     assert p._owner("영업이익률은 5.2%로 개선되었습니다.", texts) == "알 수 없음"
+
+
+def test_a_rewritten_claim_close_to_sentences_of_two_parts_gets_no_part():
+    texts = {"industry": "국내 라면 시장은 성숙기에 접어들어 성장률이 연 2% 안팎으로 둔화되었습니다.",
+             "center": "국내 라면 시장은 성숙기에 접어들어 성장률이 연 3% 안팎으로 둔화되었습니다."}
+
+    assert p._owner("국내 라면 시장은 성숙기에 접어들어 성장률이 연 2~3% 안팎으로 둔화되었습니다.", texts) == "알 수 없음"
