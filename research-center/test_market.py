@@ -60,7 +60,8 @@ def test_shares_are_issued_not_authorized_and_outstanding_must_equal_issued_minu
     assert rows[["항목", "값", "단위", "기준일", "공시일"]].values.tolist() == [
         ["발행주식수(보통주)", 6082642, "주", "2025-12-31", "2026-03-11"],
         ["자기주식수(보통주)", 248454, "주", "2025-12-31", "2026-03-11"],
-        ["유통주식수(보통주)", 5834188, "주", "2025-12-31", "2026-03-11"]]
+        ["유통주식수(보통주)", 5834188, "주", "2025-12-31", "2026-03-11"],
+        ["유통주식수(우선주)", 0, "주", "2025-12-31", "2026-03-11"]]
     assert (rows["상태"] == c.PASSED).all()
     monkeypatch.setattr(m, "http_get", lambda url, params: fake_shares(outstanding="5,834,000"))
     with pytest.raises(c.CollectError, match="유통주식수"):
@@ -92,7 +93,7 @@ def market_bundle(price_days=("2026-11-19",), price_error="", shares=True):
     sources, prices, _ = p.append_source(bundle.sources, lambda: c.collect_table(daily(*price_days), {"Close": ("종가", "원")}, **meta))
     if price_error:
         prices = pd.DataFrame()
-    share_rows = c.finalize(pd.DataFrame({"항목": m.SHARES_ITEMS, "값": (6082642, 248454, 5834188)}), level=1,
+    share_rows = c.finalize(pd.DataFrame({"항목": m.SHARES_ITEMS, "값": (6082642, 248454, 5834188, 0)}), level=1,
                             source=m.SHARES_SOURCE, source_url="https://dart.fss.or.kr", reliability="상",
                             basis=c.NOT_APPLICABLE, base_date="2025-12-31", disclosed="20260311", unit="주",
                             stock_code="004370", stock_name="농심")
@@ -238,6 +239,21 @@ def test_valuation_metrics_follow_valuation_md_and_are_numbered_after_the_engine
     assert (metrics["상태"] == e.COMPUTED).all()
 
 
+def test_eps_and_bps_divide_by_common_and_preferred_shares_as_darts_basic_eps_does(monkeypatch):
+    # Samsung 2025 notes: the parent owners' income is split over both classes, 6,605원 a share for each
+    monkeypatch.setattr(m, "dart_corp", lambda code, key: ("00126380", "삼성전자"))
+    monkeypatch.setattr(m, "http_get", lambda url, params: fake_shares(preferred="1,000,000", preferred_name="우선주"))
+    shares = m.share_records("005930", "삼성전자", 2025, "key")
+    assert shares["값"].iloc[3] == 1000000 and "우선주 1,000,000주" in shares["비고"].iloc[3]
+    bundle = market_bundle()
+    records = pd.concat([bundle.records, owner_rows()], ignore_index=True)
+    shares = bundle.shares.assign(값=bundle.shares["값"].where(bundle.shares["항목"] != m.SHARES_ITEMS[3], 1000000))
+    metrics = m.valuation_metrics(records, bundle.prices, shares, "", 2025, 2).set_index("지표")
+    assert metrics.loc["EPS", "값"] == pytest.approx(170132973883 / (5834188 + 1000000))
+    assert metrics.loc["BPS", "값"] == pytest.approx(2830704457688 / (5834188 + 1000000))
+    assert "회사 공시 기본주당이익과 같은 방식" in metrics.loc["EPS", "계산식"] and "1,000,000주" in metrics.loc["EPS", "계산식"]
+
+
 def test_a_stale_close_blocks_only_the_price_based_metrics():
     metrics = metrics_for(prices_days=("2026-11-12",)).set_index("지표")
 
@@ -285,7 +301,7 @@ def test_the_computed_eps_is_shown_next_to_darts_basic_eps_without_judging_the_g
     line = p.eps_line(p.Bundle("004370", "농심", 2025, records, metrics, bundle.sources))
 
     print(line)
-    assert line == ("EPS 대조: 계산 EPS 29,161.38원(M2, 연말 유통주식수 기준) / "
+    assert line == ("EPS 대조: 계산 EPS 29,161.38원(M2, 연말 보통주+우선주 유통주식수 기준) / "
                     "DART 기본주당이익 29,342원(가중평균 주식수 기준) / 차이 -0.62%")
 
 
@@ -293,7 +309,7 @@ def test_part_questions_stay_the_same_when_only_the_run_date_changes(monkeypatch
     api = c.finalize(pd.DataFrame([{"항목": "매출액(연간)", "값": v * p.EOK, "기준일": f"{y}-12-31"} for y, v in ((2024, 100), (2025, 110))]),
                      level=1, source="DART API", source_url=URL, reliability="상", basis="연결", unit="원",
                      disclosed="20260311", stock_code="004370", stock_name="농심")
-    shares = c.finalize(pd.DataFrame({"항목": m.SHARES_ITEMS, "값": (6082642, 248454, 5834188)}), level=1,
+    shares = c.finalize(pd.DataFrame({"항목": m.SHARES_ITEMS, "값": (6082642, 248454, 5834188, 0)}), level=1,
                         source=m.SHARES_SOURCE, source_url="https://dart.fss.or.kr", reliability="상", basis=c.NOT_APPLICABLE,
                         base_date="2025-12-31", disclosed="20260311", unit="주", stock_code="004370", stock_name="농심")
     # The same closes on both run dates, and old enough to fail the 7-day check on both.

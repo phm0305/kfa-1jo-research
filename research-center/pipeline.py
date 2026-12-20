@@ -30,7 +30,7 @@ from excerpt_check import excerpt_check
 from engine import (COMPUTED, FIX, METRIC_COLUMNS, METRIC_SPECS, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
                     compute_metrics, load_claims, render_check, with_ids)
 from layout import PAGES, PREFIX_PAGES
-from market import (PER_SHARE_ITEMS, PRICE_METRICS, VALUATION_NAMES, current_price, owner_records, price_problem, price_records, share_records,
+from market import (PER_SHARE_ITEMS, PRICE_METRICS, SHARES_ITEMS, VALUATION_NAMES, current_price, owner_records, price_problem, price_records, share_records,
                     valuation_metrics)
 
 EOK = 10 ** 8
@@ -465,8 +465,10 @@ def price_line(bundle):
 def shares_line(bundle):
     if bundle.shares.empty:
         return "주식수: 없음" + (f" ({bundle.shares_error})" if bundle.shares_error else "")
-    row = bundle.shares.iloc[-1]
-    return f"{row['항목']}: {row['값']:,.0f}주 (기준일 {row['기준일']}, 출처 {row['source_id']})"
+    rows = bundle.shares.set_index("항목")
+    common, pref = rows.loc[SHARES_ITEMS[2]], rows.loc[SHARES_ITEMS[3]]
+    return (f"{SHARES_ITEMS[2]}: {common['값']:,.0f}주, {SHARES_ITEMS[3]}: {pref['값']:,.0f}주 "
+            f"(기준일 {common['기준일']}, 출처 {common['source_id']})")
 
 
 def eps_line(bundle):
@@ -477,7 +479,7 @@ def eps_line(bundle):
     if eps.empty or basic.empty or is_blank(eps["값"].iloc[0]) or is_blank(basic["값"].iloc[0]):
         return ""
     mine, theirs = float(eps["값"].iloc[0]), float(basic["값"].iloc[0])
-    return (f"EPS 대조: 계산 EPS {mine:,.2f}원({eps['metric_id'].iloc[0]}, 연말 유통주식수 기준) / "
+    return (f"EPS 대조: 계산 EPS {mine:,.2f}원({eps['metric_id'].iloc[0]}, 연말 보통주+우선주 유통주식수 기준) / "
             f"DART 기본주당이익 {theirs:,.0f}원(가중평균 주식수 기준) / 차이 {(mine / theirs - 1) * 100:+.2f}%")
 
 

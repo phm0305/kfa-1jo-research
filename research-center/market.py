@@ -4,7 +4,7 @@ Both are appended after the engine's numbering by pipeline.build_bundle, so no e
 
 [한국어 안내] 이 파일은 고치지 않고 실행만 해요.
     price_records()   공공데이터포털 금융위 주식시세 API에서 연말 종가와 최근 종가를 받아요. 키가 없거나 실패하면 "주가 없음"을 남겨요
-    share_records()   사업보고서의 보통주 발행주식수, 자기주식수, 유통주식수를 받아요
+    share_records()   사업보고서의 보통주 발행주식수, 자기주식수, 유통주식수와 우선주 유통주식수를 받아요
     price_problem()   종가가 실행일보다 7일 넘게 오래됐는지 봐요
     owner_records()   지배주주순이익, 지배주주자본, 기본주당이익을 DART에서 받아요
     valuation_metrics()  EPS, BPS, 시가총액, PER, PBR을 계산해 지표 표 뒤에 붙여요
@@ -26,7 +26,7 @@ PRICE_SOURCE = "금융위원회 주식시세정보 API (공공데이터포털)"
 PRICE_PAGE = "https://www.data.go.kr/data/15094808/openapi.do"
 PRICE_ROWS = 1000
 SHARES_SOURCE = "DART 주식총수 현황 API"
-SHARES_ITEMS = ("발행주식수(보통주)", "자기주식수(보통주)", "유통주식수(보통주)")
+SHARES_ITEMS = ("발행주식수(보통주)", "자기주식수(보통주)", "유통주식수(보통주)", "유통주식수(우선주)")
 # Same value as the rule in prompts/valuation.md (4-1 현재 주가).
 STALE_DAYS = 7
 MARKET_CLOSE = time(15, 30)
@@ -124,7 +124,7 @@ def share_records(stock_code, stock_name, year, api_key):
     data = http_get(f"{DART_URL}/stockTotqySttus.json", {"crtfc_key": api_key, "corp_code": corp_code,
                                                          "bsns_year": str(year), "reprt_code": DART_REPORT[4]}).json()
     _dart_status(data)
-    row = _common_row(data.get("list") or [])
+    row, preferred = _share_rows(data.get("list") or [])
     # isu_stock_totqy is the charter's authorized total (Ⅰ), not the issued count; istc_totqy is Ⅳ.
     issued, outstanding = _count(row, "istc_totqy"), _count(row, "distb_stock_co")
     treasury = _count(row, "tesstk_co")
@@ -135,18 +135,25 @@ def share_records(stock_code, stock_name, year, api_key):
                            f"자기주식 {row.get('tesstk_co')}, 유통 {row.get('distb_stock_co')}")
     if issued - treasury != outstanding:
         raise CollectError(f"DART 유통주식수 {outstanding:,.0f}가 발행 {issued:,.0f} - 자기주식 {treasury:,.0f}와 달라요")
+    counts = [_count(r, "distb_stock_co") for r in preferred]
+    if None in counts:
+        raise CollectError(f"DART 주식총수 현황의 우선주 유통주식수를 읽지 못했어요: {[r.get('distb_stock_co') for r in preferred]}")
     rcept_no = row["rcept_no"]
-    table = pd.DataFrame({"항목": SHARES_ITEMS, "값": (issued, treasury, outstanding)})
-    return finalize(table, level=1, source=SHARES_SOURCE,
+    table = pd.DataFrame({"항목": SHARES_ITEMS, "값": (issued, treasury, outstanding, sum(counts))})
+    rows = finalize(table, level=1, source=SHARES_SOURCE,
                     source_url=f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}", reliability="상",
                     basis=NOT_APPLICABLE, base_date=row["stlm_dt"], disclosed=rcept_no[:8], unit="주",
                     stock_code=stock_code, stock_name=stock_name,
                     note="유통주식수는 발행주식수 - 자기주식수로 계산, DART 유통주식수와 같음"
                          + ("" if row["se"].strip() == "보통주" else f" (DART 줄 이름: {row['se'].strip()})"))
+    rows.loc[rows["항목"] == SHARES_ITEMS[3], "비고"] = (
+        "우선주 유통주식수 " + (", ".join(f"{r['se'].strip()} {n:,.0f}주" for r, n in zip(preferred, counts)) or "0주 (우선주 줄 없음)")
+        + ", DART 유통주식수 칸의 합")
+    return rows
 
 
-def _common_row(rows):
-    """The common-share row of DART's share table. Companies name it 보통주, 의결권 있는 보통주 (IBK) or
+def _share_rows(rows):
+    """(common row, preferred rows) of DART's share table. The common-share row: Companies name it 보통주, 의결권 있는 보통주 (IBK) or
     의결권 있는 주식 (Celltrion, Lotte Chilsung), so it is the one row that is neither a total, a note, a row with no
     numbers (HYBE's empty 종류주식) nor a preferred share. A row that does not say 보통주 counts only when every
     preferred row with numbers is named 의결권 없는 (its voting counterpart)."""
@@ -159,7 +166,7 @@ def _common_row(rows):
         raise CollectError(f"DART 주식총수 현황에서 보통주 줄을 하나로 못 고름: {[r.get('se') for r in common]}")
     if "보통주" not in name(common[0]) and any("의결권없는" not in name(r) for r in preferred):
         raise CollectError(f"DART 주식총수 현황의 '{common[0].get('se')}' 줄은 보통주라는 말이 없고 우선주 줄에 숫자가 있어 쓰지 않아요")
-    return common[0]
+    return common[0], preferred
 
 
 def owner_records(stock_code, stock_name, year, api_key, sources):
@@ -195,30 +202,40 @@ def _one(table, item, base_date=None):
 
 
 def valuation_metrics(records, prices, shares, stale, year, first_number, missing_note=""):
-    """EPS, BPS (parent owners' share over outstanding common shares, as prompts/valuation.md defines them),
+    """EPS, BPS (parent owners' share over outstanding common plus preferred shares, as DART's basic EPS divides it),
     market cap (close x issued common shares), PER and PBR, as engine metric rows numbered from first_number.
     A metric without a usable input keeps no value and says why, as engine metrics do: a missing, flagged (확인 필요)
     or non-positive input, and for the price-based three a stale close."""
     base = f"{year}-12-31"
     ni, equity = _one(records, "지배주주순이익(연간)", base), _one(records, "지배주주자본", base)
     issued, outstanding = _one(shares, SHARES_ITEMS[0]), _one(shares, SHARES_ITEMS[2])
+    preferred = _one(shares, SHARES_ITEMS[3])
     price = current_price(prices)
-    gap = ("" if issued is None or outstanding is None else
-           f". 시가총액은 발행주식수, PER은 유통주식수 기준이라 시가총액 ÷ 지배주주순이익은 PER보다 "
-           f"{(issued['값'] / outstanding['값'] - 1) * 100:.2f}% 큼(자기주식 때문)")
+    pref = "" if preferred is None else f" {preferred['값']:,.0f}주"
+    per_share = f"(유통주식수(보통주) + 유통주식수(우선주){pref})"
+    # DART's basic EPS splits the parent owners' income over common and preferred shares (Samsung 2025 notes:
+    # 6,605원 for both), so dividing by common shares alone overstated Samsung's EPS by 15%.
+    way = ". 회사 공시 기본주당이익과 같은 방식으로 우선주에도 나눔(공시는 가중평균 주식수, 여기는 연말 주식수)"
+    gap = ""
+    if all(row is not None for row in (issued, outstanding, preferred)):
+        diff = (issued["값"] / (outstanding["값"] + preferred["값"]) - 1) * 100
+        gap = (f". 시가총액은 보통주 발행주식수, PER은 보통주와 우선주 유통주식수 기준이라 시가총액 ÷ 지배주주순이익은 PER보다 "
+               f"{abs(diff):.2f}% {'큼' if diff >= 0 else '작음'}({'자기주식, 우선주' if preferred['값'] else '자기주식'} 때문)")
+    shares_in = {"유통주식수": outstanding, "우선주 유통주식수": preferred}
+    total = lambda v: v["유통주식수"] + v["우선주 유통주식수"]
     specs = [
-        ("EPS", "원", "지배주주순이익(연간) ÷ 유통주식수(보통주)", {"지배주주순이익": ni, "유통주식수": outstanding},
-         ("유통주식수",), lambda v: v["지배주주순이익"] / v["유통주식수"], base),
-        ("BPS", "원", "지배주주자본 ÷ 유통주식수(보통주)", {"지배주주자본": equity, "유통주식수": outstanding},
-         ("유통주식수",), lambda v: v["지배주주자본"] / v["유통주식수"], base),
+        ("EPS", "원", f"지배주주순이익(연간) ÷ {per_share}{way}", {"지배주주순이익": ni, **shares_in},
+         ("유통주식수",), lambda v: v["지배주주순이익"] / total(v), base),
+        ("BPS", "원", f"지배주주자본 ÷ {per_share}{way}", {"지배주주자본": equity, **shares_in},
+         ("유통주식수",), lambda v: v["지배주주자본"] / total(v), base),
         ("시가총액", "원", "종가 × 발행주식수(보통주)" + gap, {"주가": price, "발행주식수": issued},
          ("발행주식수",), lambda v: v["주가"] * v["발행주식수"], None),
-        ("PER", "배", "종가 ÷ EPS (EPS = 지배주주순이익(연간) ÷ 유통주식수)" + gap,
-         {"주가": price, "지배주주순이익": ni, "유통주식수": outstanding}, ("지배주주순이익", "유통주식수"),
-         lambda v: v["주가"] / (v["지배주주순이익"] / v["유통주식수"]), None),
-        ("PBR", "배", "종가 ÷ BPS (BPS = 지배주주자본 ÷ 유통주식수)",
-         {"주가": price, "지배주주자본": equity, "유통주식수": outstanding}, ("지배주주자본", "유통주식수"),
-         lambda v: v["주가"] / (v["지배주주자본"] / v["유통주식수"]), None),
+        ("PER", "배", f"종가 ÷ EPS (EPS = 지배주주순이익(연간) ÷ {per_share})" + gap,
+         {"주가": price, "지배주주순이익": ni, **shares_in}, ("지배주주순이익", "유통주식수"),
+         lambda v: v["주가"] / (v["지배주주순이익"] / total(v)), None),
+        ("PBR", "배", f"종가 ÷ BPS (BPS = 지배주주자본 ÷ {per_share})",
+         {"주가": price, "지배주주자본": equity, **shares_in}, ("지배주주자본", "유통주식수"),
+         lambda v: v["주가"] / (v["지배주주자본"] / total(v)), None),
     ]
     out = []
     for n, (name, unit, formula, inputs, positive, compute, base_date) in enumerate(specs, first_number):

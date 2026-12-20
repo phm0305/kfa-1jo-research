@@ -25,7 +25,7 @@ TODAY = datetime.now(c.KST).date()
 def rich_bundle(stock_code, year, n_years, api_key, prices=None):
     """fake_bundle plus share counts and the five valuation metrics, priced from `prices` when given."""
     bundle = fake_bundle(stock_code, year, n_years, api_key)
-    rows = pd.DataFrame({"항목": m.SHARES_ITEMS, "값": (1000, 100, 900), "기준일": "2025-12-31"})
+    rows = pd.DataFrame({"항목": m.SHARES_ITEMS, "값": (1000, 100, 900, 0), "기준일": "2025-12-31"})
     shares = c.finalize(rows, level=1, source=m.SHARES_SOURCE, source_url="https://dart.example/shares", reliability="상",
                         basis=c.NOT_APPLICABLE, unit="주", disclosed="20260311", stock_code="004370", stock_name="농심")
     sources, shares, _ = p.append_source(bundle.sources, lambda: shares)
