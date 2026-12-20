@@ -22,8 +22,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RUNS = ROOT / "runs"
-# Each member's latest prompt and section.html live in members/<part>/; the top-level prompts/ is the fallback.
-PROMPT_DIRS = [ROOT / "members" / part / "prompts" for part in ("industry", "company", "valuation", "center")] + [ROOT / "prompts"]
 TEMPLATE = ROOT / "research-center" / "web" / "template.html"
 HOST, PORT = "127.0.0.1", 8000
 STAGE_START, STAGE_END = "▶ 단계 시작:", "■ 단계 끝:"
@@ -147,7 +145,7 @@ def engine_main(code, year, run_dir):
     sys.stdout.reconfigure(encoding="utf-8")
     sys.path[:0] = [str(ROOT / "engine"), str(ROOT / "research-center")]
     from collect import get_key
-    from pipeline import run
+    from pipeline import PROMPT_DIRS, run
     result = run(code, int(year), PROMPT_DIRS, Path(run_dir),
                  get_key("GEMINI_API_KEY"), get_key("DART_API_KEY"), quota_dirs=[RUNS, *ROOT.glob("members/*/runs")])
     for step, mark, memo in result.status:

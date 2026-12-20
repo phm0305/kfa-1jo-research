@@ -45,6 +45,10 @@ DAILY_LIMIT = 20
 # shortcut: the quota day starts at midnight US Pacific = 17:00 KST in winter; it is 16:00 KST from March to early November.
 QUOTA_DAY_START_HOUR = 17
 PART_NAMES = ("industry", "company", "valuation")
+# Each member's latest prompt (and section.html) in members/<part>/ comes first; the top-level prompts/ is the fallback.
+# The web app and the notebook both pass this list, so every part runs with its member's prompt on GitHub.
+PROMPT_DIRS = [Path(__file__).resolve().parents[1] / "members" / part / "prompts" for part in (*PART_NAMES, "center")] + \
+    [Path(__file__).resolve().parents[1] / "prompts"]
 # app.py reads these line prefixes from the run's output; keep them in step with its STAGES.
 STAGE_START, STAGE_END = "▶ 단계 시작:", "■ 단계 끝:"
 OWNER_SIMILARITY = 0.9

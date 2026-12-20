@@ -51,12 +51,12 @@ def test_only_files_inside_runs_are_served(tmp_path, monkeypatch):
 
 def test_each_part_reads_its_members_prompt_and_section_before_the_shared_default():
     sys.path[:0] = [str(app.ROOT / "engine"), str(app.ROOT / "research-center")]
-    from pipeline import find_fragments, find_prompts
-    prompts = find_prompts(app.PROMPT_DIRS)
+    from pipeline import PROMPT_DIRS, find_fragments, find_prompts
+    prompts = find_prompts(PROMPT_DIRS)
     for part in ("industry", "company", "valuation", "center"):
         assert prompts[part] == app.ROOT / "members" / part / "prompts" / f"{part}.md"
     assert prompts["qa"] == app.ROOT / "prompts" / "qa.md"
-    sections = find_fragments(app.PROMPT_DIRS)
+    sections = find_fragments(PROMPT_DIRS)
     assert {part: path.parent.name for part, path in sections.items()} == {
         part: part for part in ("industry", "company", "valuation", "center") if (app.ROOT / "members" / part / "section.html").exists()}
     assert "company" in sections
