@@ -319,8 +319,7 @@ def test_each_prompt_comes_from_the_first_folder_that_has_it_and_the_first_statu
 
     result = p.run("004370", 2025, [borrowed, mine, PROMPTS], tmp_path / "run", "key", "dart", quota_dirs=[tmp_path / "quota"])
 
-    assert result.status[0][:2] == ("지시서", "ℹ")
-    shown = dict(part.split(": ") for part in result.status[0][2].split(", "))
+    shown = {step.removeprefix("지시서 "): memo for step, mark, memo in result.status if step.startswith("지시서 ")}
     assert shown["industry"] == (mine / "industry.md").as_posix()
     assert shown["company"] == (borrowed / "company.md").as_posix()
     assert shown["center"] == (PROMPTS / "center.md").as_posix()
@@ -337,7 +336,7 @@ def test_a_fragment_is_taken_only_from_the_runners_and_borrowed_folders_and_the_
 
     result = p.run("004370", 2025, dirs, tmp_path / "run", "key", "dart", quota_dirs=[tmp_path / "quota"])
 
-    assert result.status[1] == ("화면 조각", "ℹ", f"industry: {(members / 'industry/section.html').as_posix()}, "
+    assert next(s for s in result.status if s[0] == "화면 조각") == ("화면 조각", "ℹ", f"industry: {(members / 'industry/section.html').as_posix()}, "
                                 f"company: {(members / 'company/section.html').as_posix()}, valuation: 기본, center: 기본")
     html = (tmp_path / "run" / "report.html").read_text(encoding="utf-8")
     shown = json.loads(re.search(r'<script type="application/json" id="report-fragments">(.*?)</script>', html, re.S)[1])

@@ -927,7 +927,7 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
     stage = "지시서 읽기"
     try:
         paths = find_prompts(prompts_dirs)
-        caller.status.append(("지시서", "ℹ", ", ".join(f"{n}: {path.as_posix()}" for n, path in paths.items())))
+        caller.status += [(f"지시서 {n}", "ℹ", path.as_posix()) for n, path in paths.items()]
         fragments = find_fragments(prompts_dirs)
         caller.status.append(("화면 조각", "ℹ", fragment_line(fragments)))
         specs = {n: load_prompt(path) for n, path in paths.items()}

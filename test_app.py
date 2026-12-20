@@ -3,6 +3,7 @@
 Run from the repo root: py -B -m pytest test_app.py -q
 """
 
+import sys
 import app
 
 
@@ -46,3 +47,16 @@ def test_only_files_inside_runs_are_served(tmp_path, monkeypatch):
 
     assert app.inside_runs("004370_2025_1219_2207/report.html")
     assert app.inside_runs("../secret.txt") is None and app.inside_runs("004370_2025_1219_2207/none.html") is None
+
+
+def test_each_part_reads_its_members_prompt_and_section_before_the_shared_default():
+    sys.path[:0] = [str(app.ROOT / "engine"), str(app.ROOT / "research-center")]
+    from pipeline import find_fragments, find_prompts
+    prompts = find_prompts(app.PROMPT_DIRS)
+    for part in ("industry", "company", "valuation", "center"):
+        assert prompts[part] == app.ROOT / "members" / part / "prompts" / f"{part}.md"
+    assert prompts["qa"] == app.ROOT / "prompts" / "qa.md"
+    sections = find_fragments(app.PROMPT_DIRS)
+    assert {part: path.parent.name for part, path in sections.items()} == {
+        part: part for part in ("industry", "company", "valuation", "center") if (app.ROOT / "members" / part / "section.html").exists()}
+    assert "company" in sections
