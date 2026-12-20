@@ -1,0 +1,215 @@
+<div data-panel="company">
+<style>
+.cf{--edge:#a8a7ea30;--dim:#adb9d3;--ink:#eef1ff;--vio:#b4a0ff;--ice:#77d9e6;color:var(--ink);font:14px/1.68 "IBM Plex Sans KR","Malgun Gothic",sans-serif;container-type:inline-size;min-width:0;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.cf *{box-sizing:border-box}.cf h2,.cf h3,.cf h4,.cf p{margin:0;color:inherit}.cf h2{font-size:23px;letter-spacing:-.8px}.cf h3{font-size:18px;letter-spacing:-.5px}.cf h4{font-size:14px;font-weight:600}.cf small,.cf .mut{font-size:12px;color:var(--dim)}.cf .head,.cf .row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cf .tag,.cf .numid{font:600 11px/1.6 Consolas,monospace;letter-spacing:1.4px;color:var(--vio)}.cf .numid{margin-right:10px;font-size:13px}.cf .lead{padding:14px 17px;margin:15px 0 18px;border-left:3px solid var(--vio);background:linear-gradient(105deg,#9875ff20,transparent);font-size:16px;line-height:1.75;font-weight:500}.cf .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.cf .kpi{border:1px solid var(--edge);border-radius:14px;background:linear-gradient(145deg,#9380ff14,#5790ea06);padding:14px;position:relative}.cf .kpi b{display:block;font-size:clamp(19px,2.7cqw,26px);line-height:1.5;letter-spacing:-.6px;white-space:nowrap}.cf .kpi span{font-size:12px;color:var(--ice)}.cf .kpi svg{display:block;margin-top:9px;width:100%;height:30px}.cf section{padding:24px 0 0;margin-top:24px;border-top:1px solid var(--edge);min-width:0}.cf .head{margin-bottom:14px}.cf .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}.cf .duo>*{min-width:0}.cf .plot{padding:14px 16px;border-radius:12px;background:#070f262f;border:1px solid var(--edge)}.cf .plot svg{display:block;width:100%;height:auto;overflow:visible}.cf .band{display:grid;grid-template-columns:minmax(62px,1fr) 2fr minmax(72px,auto);gap:10px;align-items:center;padding:6px 0;font-size:13px}.cf .band b{text-align:right;font-weight:500}.cf .track{height:9px;background:#a9aff41c;border-radius:3px;overflow:hidden}.cf .track i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#8472eb,#b29dff)}.cf .band.neg i{background:#eebc89}.cf .note{color:#d9e2f6;margin:13px 0 0;line-height:1.8}.cf .note .para,.cf .lead .para{font:inherit}.cf .panelnote{border-radius:10px;padding:14px 16px;background:#679ce411;border:1px solid var(--edge);margin-top:14px}.cf .panelnote h4{color:var(--ice)}.cf .scroll{overflow-x:auto;min-width:0}.cf table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;min-width:0}.cf th,.cf td{padding:9px 10px;text-align:right;line-height:1.5;color:var(--ink);border-bottom:1px solid var(--edge);background:none}.cf th{font-size:12px;color:var(--dim);font-weight:500}.cf th:first-child,.cf td:first-child{text-align:left;padding-left:5px}.cf td:last-child{color:#c7bcff}.cf .total td{background:#9781ff12;font-weight:600}.cf summary{cursor:pointer;color:var(--ink);padding:11px 0;font-weight:600}.cf details{margin-top:10px;border-top:1px solid var(--edge)}.cf .cf-swatch{display:inline-block;width:8px;height:8px;border-radius:2px;margin:0 5px 0 10px}.cf .cf-swatch:first-child{margin-left:0}.cf .caption{color:var(--dim);font-size:12px;margin-top:9px}.cf .proof{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.cf .proof span{border:1px solid var(--edge);border-radius:8px;padding:5px 11px;color:var(--ice)}.cf button{font:inherit}.cf .src{font-size:12px}.cf .fn{font-size:12px}.cf .source{display:block;font-size:13px;margin-bottom:5px}.cf .charttitle{margin-bottom:6px}.cf .mini{color:var(--vio);font-size:13px}.cf .mut strong{color:var(--ink)}
+@container(max-width:710px){.cf .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.cf .kpi b{font-size:23px}.cf .duo{gap:14px}.cf .plot{padding:12px}.cf th,.cf td{padding:8px 6px}}
+@container(max-width:550px){.cf .duo{grid-template-columns:1fr}.cf .lead{font-size:15px}.cf .kpi{padding:11px}.cf .kpi b{font-size:19px}.cf .head{gap:3px}.cf .head small{display:block}.cf .kpis{gap:7px}.cf .kpi span{font-size:11px}.cf .scroll table{font-size:12px}}
+@page companyReport{size:A4 portrait;margin:10mm}
+@media print{
+body:has(#view-report:not([hidden]) [data-panel=company]:not([hidden])){page:companyReport;height:auto!important}
+body:has(#view-report:not([hidden]) [data-panel=company]:not([hidden])) .app{min-height:0!important}
+.cf{zoom:.75}
+.cf .plot svg text{fill:#333962!important}
+.cf .plot svg rect{opacity:.9}
+.cf .kpi span,.cf td:last-child{color:#3c4175!important}
+.cf .src{color:#3c4175!important}
+.cf .charttitle{margin-bottom:1px}
+
+body:has([data-panel=company]:not([hidden])):not(.landing):has(#view-report:not([hidden])) :is(.topbar,.sidebar,.search,.example-banner,.cf .extra,.cf details,.cf .kpi svg,.cf .regions,.cf .longtbl,[data-panel=company]>.small){display:none!important}
+body:has(#view-report:not([hidden]) [data-panel=company]:not([hidden])){background:white!important;color:#142039!important;margin:0!important;padding:0!important}
+body:has(#view-report:not([hidden]) [data-panel=company]:not([hidden])) :is(.workspace,main,#view-report,[data-panel=company]){display:block!important;width:100%!important;max-width:none!important;border:0!important;background:white!important;box-shadow:none!important;margin:0!important;padding:0!important;transform:none!important}
+.cf{--ink:#172441;--dim:#44506c;--vio:#5447a6;--ice:#116575;--edge:#bfc7da;font-size:9pt;line-height:1.4;print-color-adjust:exact}.cf .kpis{grid-template-columns:repeat(4,1fr)}.cf .kpi,.cf .plot,.cf .panelnote,.cf .lead{padding:5px 8px;margin:4px 0}.cf .lead,.cf .note{font-size:9pt;line-height:1.45;color:#162647;margin:4px 0}.cf h2{font-size:14pt}.cf h3{font-size:11pt}.cf .kpi b{font-size:13pt}.cf .head{margin:2px 0}.cf section{padding-top:5px;margin-top:6px;break-inside:avoid}.cf .duo{grid-template-columns:1fr 1fr;gap:10px}.cf .plot svg{max-height:90px}.cf .band{font-size:8pt;padding:1px}.cf .caption,.cf small,.cf .mut,.cf .proof{font-size:8pt;margin:2px 0}.cf .proof span{padding:1px 5px}.cf .mini,.cf .kpi span{font-size:8pt}.cf .panelnote h4{font-size:9pt}.cf .proof{display:none}}
+.cf .mix{display:grid;grid-template-columns:1fr 61px;gap:8px;align-items:center}.cf .mix>span{text-align:right;color:var(--ice);font-size:12px}.cf .type{font-size:11px;letter-spacing:.4px;color:var(--ice);font-weight:600;margin-right:8px}.cf .jump{color:var(--vio);font-weight:700;text-decoration:none;padding:3px}.cf .future>div:last-child:nth-child(odd){grid-column:1/-1}.cf .proofbox li{margin:9px 0;overflow-wrap:anywhere}.cf .proofbox details{scroll-margin:90px}.cf .future .panelnote{margin:0}.cf .future .note{margin-top:6px}.cf .regions table{font-size:12px}.cf .regions td,.cf .regions th{padding:8px 5px}.cf .kpi b{white-space:normal;word-break:normal}.cf .mut{overflow-wrap:anywhere}
+@media print{.cf .jump,.cf #cf-proof,.cf .regions,.cf .longtbl,.cf .extra,.cf .caption,.cf .panelnote.mut,.cf .type{display:none!important}.cf .duo{gap:8px}.cf .note,.cf .lead{font-size:9.5pt;line-height:1.4}.cf th,.cf td{font-size:8pt;padding:1px 4px}.cf section{margin-top:5px;padding-top:4px}.cf .plot svg{max-height:98px}.cf .head{margin:0}.cf .mix{line-height:1.2}.cf .kpi b{font-size:13pt}.cf .future .panelnote{padding:4px}.cf .future h4{font-size:9pt}.cf .plot{padding:2px 5px}.cf .future>div:last-child:nth-child(odd){grid-column:auto}.cf .future{grid-template-columns:repeat(3,1fr)}}
+.cf .purpose td{color:var(--ice);background:#8776ff15;font-weight:700;text-align:left}
+.cf .watch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;break-inside:avoid}
+.cf .watch h4{color:var(--ice);margin-bottom:4px}
+@container(max-width:600px){.cf .watch{grid-template-columns:1fr;gap:8px}}
+@media print{.cf .mix+.mut,.cf .caption+.mut{font-size:8pt;line-height:1.25}.cf .watch+.watch h4{display:none}.cf .watch{grid-template-columns:repeat(3,1fr);font-size:8.5pt;line-height:1.25;padding:3px;margin:2px}.cf .watch h4{font-size:8pt;margin:0}}
+.cf .channel,.cf .funding,.cf .risks{margin-top:12px}.cf .funding .row{padding:7px 0;border-bottom:1px solid var(--edge);font-size:13px;font-variant-numeric:tabular-nums}
+.cf .risk{display:grid;grid-template-columns:1fr 2fr 2fr 1.45fr;gap:14px;padding:12px 8px;border-bottom:1px solid var(--edge);line-height:1.6;font-size:14px;word-break:keep-all;overflow-wrap:anywhere;break-inside:avoid}
+.cf .risk strong,.cf .risk small{color:var(--ice)}.cf .risk small{display:none}.cf .risk.header{background:#8776ff15}
+@container(max-width:650px){.cf .risk.header{display:none}.cf .risk{grid-template-columns:1fr;gap:6px}.cf .risk small{display:inline-block;margin-right:10px}}
+@media print{.cf .channel{display:none}.cf .risk{font-size:8pt;gap:6px;padding:2px;line-height:1.2}.cf .funding .row{font-size:8pt;padding:1px}.cf .risks,.cf .funding{margin:0}.cf{zoom:.70}}
+</style>
+<div class="cf"></div>
+<script>
+data=JSON.parse(JSON.stringify(data))
+const c=data.company, lab='lab' in c?c.lab:null, years=lab?Array.from(lab.years):c.periods.map(Number), Y=years.at(-1), prev=Y-1
+const esc=ui.esc, ok=Number.isFinite, violet='#a997ff', ice='#71d5e7', pale='#acbad5'
+const hist=lab?JSON.parse(JSON.stringify(lab.hist)):{}
+for(const r of (lab?.plan?[]:c.rows)){
+ const k=r.item.replace(/ \(M[\dM, ]+\)$/,'').replace('(연간)','')
+ if(!hist[k])hist[k]={[prev]:r.prev,[Y]:r.curr}
+}
+const get=(k,y=Y)=>hist[k]?.[y], fmt=(v,n=1)=>ok(v)?ui.fmt(v,n):'—'
+const unit=k=>lab?.units?.[k]||(k==='시가총액'?'원':/EPS|BPS|주당/.test(k)?'원':/^(PER|PBR)$/.test(k)?'배':/률|비율|비중|ROE|ROA|마진/.test(k)?'%':'억원')
+const prec=k=>unit(k)==='억원'?1:2
+const val=(k,y=Y)=>fmt(get(k,y),prec(k))
+function change(k){
+ let a=get(k,prev),b=get(k),u=unit(k)
+ if(!ok(a)||!ok(b))return '—'
+ if(u==='억원'&&a<=0)return a<0&&b>0&&/이익|손익/.test(k)?'흑자 전환':'비교 유보'
+ if(u==='억원'&&b<0)return /이익|손익/.test(k)?'적자 전환':'비교 유보'
+ let z=u==='억원'?(b/a-1)*100:b-a
+ if(lab&&lab.growth&&ok(lab.growth[k]))z=lab.growth[k]
+ if(ok(lab?.changes?.[k]))z=lab.changes[k]
+ return (z>0?'+':'')+fmt(z,2)+(u==='억원'?'%':u==='%'?'%p':u)
+}
+const original=data.pages?.['3']?.['본문']||c.drivers.map(d=>d.text).join('\n')
+const [intro,...bul]=original.split(/\n\s*-\s+/)
+if(bul.length && bul.length<4){
+ const groups=['','','','']
+ for(const text of bul.splice(0)){
+ const i=/향후|전망|상방|하방/.test(text)?3:/현금흐름|차입금|부채비율/.test(text)?2:/영업이익률|수익성|순이익/.test(text)?1:0
+ groups[i]+=(groups[i]?' ':'')+text
+ }
+ bul.push(...groups)
+}
+const card=t=>t&&t.trim()!=='확인 필요'?ui.card(t,'3쪽 기업'):''
+const note=t=>t?'<div class="note">'+card(t)+'</div>':''
+const head=(i,title,sub='')=>'<div class="head"><h3><span class="numid">0'+i+'</span>'+title+'</h3><small>'+sub+'</small></div>'
+const title=(t,s)=>'<div class="row charttitle"><h4>'+t+'</h4><small>'+s+'</small></div>'
+const dot=(t,col)=>'<i class="cf-swatch" style="background:'+col+'"></i>'+t
+const table=(labels,rows)=>'<div class="scroll"><table><thead><tr>'+labels.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>'
+const row=(cells,total=false)=>'<tr class="'+(total?'total':'')+'">'+cells.map(x=>'<td>'+x+'</td>').join('')+'</tr>'
+const band=(name,v,max,digits=1)=>'<div class="band '+(v<0?'neg':'')+'"><span>'+esc(name)+'</span><div class="track"><i style="width:'+(ok(v)?100*Math.abs(v)/(max||1):0)+'%"></i></div><b>'+fmt(v,digits)+'</b></div>'
+function spark(k){
+ let a=years.map(y=>get(k,y))
+ if(!a.every(ok))return ''
+ let lo=Math.min(...a),hi=Math.max(...a),pts=a.map((v,i)=>[3+i*114/(a.length-1),hi===lo?15:25-20*(v-lo)/(hi-lo)])
+ return '<svg aria-hidden="true" viewBox="0 0 120 30" preserveAspectRatio="none"><polyline points="'+pts.join(' ')+'" fill="none" stroke="'+violet+'" stroke-width="2" vector-effect="non-scaling-stroke"/>'+pts.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="2.6" fill="'+ice+'"/>').join('')+'</svg>'
+}
+function chart(keys,label,u){
+ const a=years.flatMap(y=>keys.map(k=>get(k,y))).filter(ok)
+ if(!a.length)return '<small>'+label+' 자료 미제공</small>'
+ const lo=Math.min(0,...a),hi=Math.max(0,...a),pos=v=>151-116*(v-lo)/(hi-lo||1),base=pos(0),step=330/years.length
+ let svg='<svg role="img" aria-label="'+label+' 연간 비교" viewBox="-59 0 390 192">'
+ for(let t=0;t<4;t++)svg+='<path d="M0 '+(35+t*116/3)+'h330" stroke="#99a5d132"/>'
+ for(let i=0;i<=3;i++){let v=hi-(hi-lo)*i/3;svg+='<text x="-5" y="'+(39+i*116/3)+'" fill="#acbad5" font-size="11" text-anchor="end">'+fmt(v,Math.abs(v)>=100?0:1)+'</text>'}
+ svg+='<path d="M0 '+base+'h330" stroke="#8492ae"/>'
+ const txt=(x,y,v,col)=>'<text x="'+x+'" y="'+y+'" fill="'+col+'" text-anchor="middle" font-size="11.5" font-family="Arial,sans-serif">'+v+'</text>'
+ years.forEach((y,i)=>{
+   let x=step*(i+.5)
+   svg+=txt(x,186,y,pale)
+   keys.forEach((k,j)=>{
+    let v=get(k,y),cx=x+(j-(keys.length-1)/2)*52,w=keys.length===1?46:32,col=j?ice:violet
+    if(!ok(v)){svg+=txt(cx,base-6,'—',pale);return}
+    svg+='<rect x="'+(cx-w/2)+'" y="'+Math.min(pos(v),base)+'" width="'+w+'" height="'+Math.abs(base-pos(v))+'" rx="3" fill="'+col+'"><title>'+y+' '+k+' '+val(k,y)+u+'</title></rect>'
+    svg+=txt(cx,pos(v)+(v<0?14:-7),val(k,y),col)
+   })
+ })
+ return '<div class="plot">'+title(label,u)+'<div class="mut">'+keys.map((k,i)=>dot(k,i?ice:violet)).join('')+'</div>'+svg+'</svg></div>'
+}
+
+const plan=lab?.plan, reports=lab?.sections||{}, facts=lab?.facts||{}
+const scopes=lab?.scope||(c.unit.includes('연결')?'연결':c.unit.includes('별도')?'별도':'범위 미제공')
+const keys=Object.keys(hist).filter(k=>years.some(y=>ok(get(k,y)))&&(!plan||k in lab.units))
+const metrics=plan?.cards||keys.filter(k=>ok(get(k))).slice(0,4)
+const factValue=f=>fmt(f.value,f.unit==='억원'?1:2)+f.unit
+const textBlock=(n,lead=false)=>{
+ const a=reports[n]
+ if(!a)return ''
+ return '<div class="'+(lead?'lead':'note')+'"><span class="type">'+esc(a.kind)+'</span>'+esc(a.text).replace(/\n/g,'<br>')+' <a class="jump" href="#cf-proof" data-proof="'+esc(n)+'" aria-label="근거 보기">↗</a></div>'
+}
+const block=(n,i,t,sub,inside='')=>!reports[n]&&!inside?'':'<section>'+head(i,t,sub)+inside+textBlock(n)+'</section>'
+const mini=(list)=>list?.length?table(['지표',prev,Y],list.map(k=>row([esc(k)+' <small>'+unit(k)+'</small>',val(k,prev),val(k)]))):''
+let html='<div class="row"><div><div class="tag">COMPANY &amp; FINANCIALS</div><h2 id="h-company">기업·재무 분석</h2></div><small>'+esc(data.meta.name)+'　/　'+Y+'년 연간 · '+esc(scopes)+' '+esc(plan?.kind||'')+'</small></div>'
+html+=textBlock('핵심 요약',true)||(plan?'':'<div class="lead">'+card(intro)+'</div>')
+html+='<div class="kpis">'
+for(const k of metrics){
+ const delta=change(k)
+ html+='<div class="kpi"><h4>'+esc(k)+'</h4><b>'+val(k)+' <small>'+unit(k)+'</small></b><span>'+(delta==='—'?'비교 기준 미확보':'전년 대비 '+delta)+'</span>'+spark(k)+'</div>'
+}
+html+='</div><div class="caption">'+years[0]+'–'+Y+' 연간 · 금액 단위 억원 · 비율 차이 %p · 색상은 지표 구분용</div>'
+if(!plan){
+ html+=bul.map(x=>note(x)).join('')
+}
+const items=lab?.items||[],regions=lab?.regions||[]
+if(items.length||regions.length||reports['사업구조']){
+ html+='<section>'+head(1,'사업구조와 매출 구성','품목별 금액 · 순매출 비중')
+ if(items.length){
+ const base=facts[lab.denominator]
+ const mixNote=base?'비중 = 각 항목 금액 ÷ 사업보고서 품목표 매출총계 '+factValue(base)+(items.some(x=>x[1]<0)?' (차감 후). 양수 항목만 합하면 100%를 초과하며 음수까지 포함해 100%다.':''):'비중은 차감 후 순매출 기준 · 분류 합계 불일치 시 비중 생략'
+ const max=Math.max(1,...items.map(x=>Math.abs(x[1])))
+ html+='<div class="duo"><div>'+items.map(([k,v])=>'<div class="mix">'+band(k,v,max)+'<span>'+(ok(lab.shares?.[k])?fmt(lab.shares[k],2)+'%':'—')+'</span></div>').join('')+'<div class="caption">막대는 최대 금액 기준 · 음수는 차감 항목</div><div class="mut">'+esc(mixNote)+'</div></div><div>'+textBlock('사업구조')+'</div></div>'
+ }else html+=textBlock('사업구조')
+ if(lab?.channels?.length)html+='<div class="channel">'+title('판매 경로별 매출 비중','사업보고서 판매 경로 표 기준')+table(['경로','주요 거래처 유형','매출 비중'],lab.channels.map(([name,clients,i])=>row([esc(name),esc(clients),factValue(facts[i])])))+'<p class="caption">연결 매출과 동일한 범위인지 명시되지 않았다. 공시 비율의 합계는 반올림으로 100%와 다를 수 있다.</p></div>'
+ if(regions.length){
+ const showMargin=regions.some(r=>ok(r.margin0))
+ const ordered=[...regions].sort((a,b)=>(a.name==='지역합계'?2:/조정/.test(a.name)?1:0)-(b.name==='지역합계'?2:/조정/.test(b.name)?1:0)||(b.s0??-Infinity)-(a.s0??-Infinity))
+ const signed=(v,n)=>ok(v)?(v>0?'+':'')+fmt(v,n):'—'
+ html+='<div class="regions"><details open><summary>지역별 외부매출과 부문영업손익 · 억원</summary>'+table(['지역',prev+' 매출',Y+' 매출','증감률',prev+' 손익',Y+' 손익','증감액',...(showMargin?[prev+' 이익률',Y+' 이익률']:[])],ordered.map(r=>row([esc(r.name),fmt(r.s1),fmt(r.s0),ok(r.growth)?signed(r.growth,2)+'%':r.s1===0?'산출 불가(전년 매출 0)':'—',fmt(r.p1),fmt(r.p0),signed(r.change,1),...(showMargin?[r.margin1,r.margin0].map(v=>ok(v)?fmt(v,2)+'%':'—'):[])],r.name==='지역합계'))) +'<p class="caption">증감은 원본 금액 기준 · 전년 매출이 0 이하인 경우 증감률 미산출 · 품목과 지역은 분류가 달라 합산 제외</p>'+(showMargin?'<p class="caption">부문 영업이익률 = 부문 영업손익 ÷ 내부거래 포함 부문 매출. 표의 매출 열은 외부고객 매출이다. 같은 범위의 분모가 없는 경우 —로 표시했다.</p>':'')+'</details></div>'
+ }
+ html+='</section>'
+}
+const grouped=(ks)=>{let gs=[];for(const k of ks||[]){let g=gs.find(x=>x.length<2&&unit(x[0])===unit(k));if(g)g.push(k);else gs.push([k])}return gs}
+const growth=plan?.growth||metrics
+const series=growth.length?[growth.slice(0,1),...grouped(growth.slice(1))]:[]
+if(series.length||reports['성장성'])html+=block('성장성',2,'실적 추이와 성장성',years[0]+'–'+Y,'<div class="duo">'+series.map(g=>chart(g,esc(g.join(' · ')),unit(g[0]))).join('')+'</div>')
+const margin=plan?.margin||[]
+const bridge=lab?.bridge?table(['영업이익률 변동 요인','기여도 (%p)'],lab.bridge.map((v,i)=>row([['매출원가율 효과','판관비율 효과','영업이익률 변동'][i],(v>0?'+':'')+fmt(v,3)],i===2)))+'<p class="caption">각 비용률 변화의 부호를 반대로 적용했다. 원본 기준으로 계산해 각 기여도의 표시 합계와 전체 변동은 반올림 차이가 생길 수 있다. 가격·물량별 영향은 미분리.</p>':''
+if(margin.length||reports['수익성'])html+='<section>'+head(3,'수익성과 실적 변동 요인','전년 대비')+'<div class="duo"><div>'+mini(margin)+bridge+'</div><div>'+textBlock('수익성')+'</div></div></section>'
+if(plan){
+ const extra=plan.special.filter(k=>!plan.safety.includes(k)&&!margin.includes(k)&&!plan.quality.includes(k)&&!growth.includes(k))
+ if(extra.length)html+='<section>'+title('업종별 주요 지표',esc(plan.kind))+mini(extra)+'</section>'
+ const liquidity=['현금및현금성자산','순차입금(리스 제외)','단기 계약상 지급액'].filter(k=>plan.safety.includes(k)&&ok(get(k))&&ok(get(k,prev)))
+ const funding=liquidity.length?'<div class="funding">'+title('유동성 및 상환 부담','억원')+liquidity.map(k=>'<div class="row"><strong>'+esc(k)+'</strong><span>'+val(k,prev)+' → '+val(k)+'</span></div>').join('')+'<p class="caption">순차입금이 음수이면 순현금이다. 단기 지급액은 1년 이내 차입금·리스·교환사채의 할인 전 계약 금액으로 매입채무는 제외한다.</p></div>':''
+ if(plan.safety.length||plan.missing.length||reports['재무 건전성'])html+=block('재무 건전성',4,'재무 건전성과 상환 부담',esc(scopes),'<div class="duo"><div>'+mini(plan.safety.filter(k=>!liquidity.includes(k)))+'</div><div>'+funding+(plan.missing.length?'<div class="panelnote mut">판단 유보 · '+esc(plan.missing.join(', '))+'<br>'+esc(plan.missing.map(k=>lab.limits[k]).filter(Boolean).join(' '))+'</div>':'')+'</div></div>')
+ const cash=grouped(plan.quality).find(g=>g.length===2&&unit(g[0])==='억원')
+ if(plan.quality.length||reports['이익의 질'])html+=block('이익의 질',5,'이익의 질과 지속 가능성','동일 기간 비교','<div class="duo"><div>'+(cash?chart(cash,esc(cash.join(' · ')),unit(cash[0])):'')+'</div><div>'+mini(plan.quality)+'</div></div>')
+ const outlook=['개선 조건','하방 위험','모니터링'].filter(n=>reports[n])
+ const links=reports['모니터링']?.links
+ const columns=outlook.map(n=>reports[n].text.split('\n'))
+ if(links?.length&&columns.length===3&&columns.every(col=>col.length===links.length)){
+   const topics=reports['모니터링'].topics||[]
+   const headers=['핵심 실적 변수','실적 개선 조건','하방 위험','핵심 점검 지표']
+   html+='<section>'+head(6,'향후 실적 변수와 위험','조건부 전망')+'<div class="risks"><div class="risk header">'+headers.map((s,j)=>'<strong>'+s+(j?' <a class="jump" href="#cf-proof" data-proof="'+outlook[j-1]+'">↗</a>':'')+'</strong>').join('')+'</div>'+links.map((_,i)=>'<div class="risk"><strong>'+esc(topics[i]||'실적 변수')+'</strong>'+columns.map((col,j)=>'<div><small>'+headers[j+1]+'</small>'+esc(col[i])+'</div>').join('')+'</div>').join('')+'</div></section>'
+ }else if(outlook.length)html+='<section>'+head(6,'향후 실적 변수와 위험','조건부 전망')+'<div class="duo future">'+outlook.map(n=>'<div class="panelnote"><h4>'+n+'</h4>'+textBlock(n)+'</div>').join('')+'</div></section>'
+}
+const order=[
+ ['손익','매출액|매출원가|매출총이익|판매관리비|영업이익|당기순이익|지배주주순이익'],
+ ['성장성','매출 성장률|영업이익 증감률|당기순이익 증감률'],
+ ['수익성','매출원가율|매출총이익률|판관비율|영업이익률|ROE|ROA'],
+ ['운영 효율성','재고자산회전율'],
+ ['재무상태','자산총계|유동자산|현금및현금성자산|매출채권|재고자산|부채총계|유동부채|단기차입금|장기차입금|유동교환사채|비유동교환사채|유동리스|비유동리스|자본총계|지배주주자본'],
+ ['재무 건전성','부채비율|유동비율|차입금·교환사채|리스부채|순차입금(리스 제외)|단기 계약상 지급액'],
+ ['현금흐름과 투자','영업현금흐름|운전자본 조정|현금전환율|유형 취득|무형 취득|투자지출|잉여현금흐름'],
+ ['주당지표','EPS|BPS'],['사업 구성','수출 비중'],['기타 지표','']]
+const remaining=new Set(keys)
+const details=order.flatMap(([name,pattern])=>{
+ const list=pattern?pattern.split('|').filter(k=>remaining.delete(k)):[...remaining]
+ return list.length?['<tr class="purpose"><td colspan="'+(years.length+3)+'">'+name+'</td></tr>',...list.map(k=>row([esc(k),unit(k),...years.map(y=>val(k,y)),change(k)],metrics.includes(k)))]:[]
+})
+html+='<section class="longtbl">'+head(7,'주요 재무지표','변동은 직전 연도 대비')+table(['항목','단위',...years,'변동'],details)+'<p class="caption">— 비교 기간 또는 계산 입력 미확보 · 변동은 반올림 전 입력값 기준으로 표시값 간 차이와 다를 수 있음, 주당 지표는 원 단위 차이 · EPS는 연말 유통주식수 기준</p>'
+if(keys.includes('ROE')||keys.includes('ROA')||keys.includes('재고자산회전율'))html+='<p class="caption">'+[keys.includes('ROE')?'ROE = 지배주주순이익 ÷ 평균 지배주주자본 × 100':'',keys.includes('ROA')?'ROA = 연결 당기순이익 ÷ 평균 연결 자산 × 100':'',keys.includes('재고자산회전율')?'재고자산회전율 = 매출원가 ÷ 평균 재고자산':''].filter(Boolean).join(' · ')+'<br>평균은 기초·기말 잔액의 단순평균이다. 전기 말 잔액이 없으면 산출하지 않는다.</p>'
+if(data.summary?.current_price==null)html+='<p class="caption">공식 종가 미수집으로 주가 기반 지표 제외</p>'
+html+='</section>'
+if(plan){
+ const detail=(id)=>{
+ const f=facts[id]
+ if(!f)return '<li>'+esc((lab.excerpts[id]||'사업보고서').replace(/^E\d+ · /,''))+'</li>'
+ const src=Array.isArray(f.source)?f.source.map(i=>facts[i].year+' '+facts[i].key+' '+factValue(facts[i])).join(' / '):f.source.startsWith('XML ')?'사업보고서 · 연결 재무제표 및 주석':f.source.replace(/^S\d+ [^|]+\|.*\|/,'').replace('DART 단일회사 전체 재무제표 API','전자공시 연결 재무제표')
+ return '<li><strong>'+f.year+' '+esc(f.key)+'　'+factValue(f)+'</strong><br><small>'+esc([f.formula,src].filter(Boolean).join(' · '))+'</small></li>'
+ }
+ html+='<section id="cf-proof"><details class="proofbox"><summary>출처와 검증 내역　·　'+Object.keys(facts).length+'건 등록 수치·단위 대조</summary><p class="caption">사업보고서 접수번호 '+esc(lab.doc)+' · 계산에 사용한 비표시 항목을 포함한다. 자료 내 값·단위와 산식, 출처 연결을 확인했다. 원문 전체와 정성적 판단은 검증 범위에서 제외했다.</p>'
+ for(const [n,x] of Object.entries(reports))html+='<details data-topic="'+esc(n)+'"><summary>'+esc(n)+'　<small>'+esc(x.kind)+'</small></summary><ul>'+x.refs.map(detail).join('')+'</ul></details>'
+ html+='<details><summary>전체 계산 근거와 출처</summary>'+data.sources.filter(s=>/^S\d+$/.test(s.id)).map(s=>'<div class="source">'+esc(s.name.replace(/ API/g,''))+'</div>').join('')+'<ul>'+Object.keys(facts).map(detail).join('')+'</ul></details></details></section>'
+}
+const view=root.querySelector('.cf')
+view.innerHTML=html
+// Display vocabulary only. Preserve source fields, identifiers and disclosure titles.
+const words=[['외부고객','외부 고객'],['매출에누리등','매출에누리 등'],['현금및현금성자산','현금 및 현금성자산'],['투자지출','투자 지출'],['판매관리비','판매비와관리비'],['외부매출','외부 매출'],['부문영업손익','부문 영업손익'],['영업이익 증감률','영업이익 증가율'],['당기순이익 증감률','당기순이익 증가율'],['유형 취득','유형자산 취득'],['무형 취득','무형자산 취득'],['유동리스','유동 리스부채'],['비유동리스','비유동 리스부채'],['모니터링','핵심 점검 지표']]
+const walker=document.createTreeWalker(view,4)
+while(walker.nextNode()){
+ const node=walker.currentNode
+ if(!node.parentElement.closest('#cf-proof'))node.nodeValue=words.reduce((s,[a,b])=>s.split(a).join(b),node.nodeValue)
+}
+view.addEventListener('click',ev=>{
+ const link=ev.target.closest('[data-proof]');if(!link)return
+ ev.preventDefault()
+ view.querySelector('.proofbox').open=true
+ for(const el of view.querySelectorAll('[data-topic]'))if(el.dataset.topic===link.dataset.proof){el.open=true;el.scrollIntoView({block:'start'})}
+})
+</script>
+</div>
