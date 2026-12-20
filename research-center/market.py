@@ -147,14 +147,17 @@ def share_records(stock_code, stock_name, year, api_key):
 
 def _common_row(rows):
     """The common-share row of DART's share table. Companies name it 보통주, 의결권 있는 보통주 (IBK) or
-    의결권 있는 주식 (Celltrion), so it is the one row that is neither a total, a note nor a preferred share;
-    a row that does not say 보통주 counts only when every preferred row is blank."""
+    의결권 있는 주식 (Celltrion, Lotte Chilsung), so it is the one row that is neither a total, a note, a row with no
+    numbers (HYBE's empty 종류주식) nor a preferred share. A row that does not say 보통주 counts only when every
+    preferred row with numbers is named 의결권 없는 (its voting counterpart)."""
     name = lambda r: re.sub(r"\s", "", r.get("se") or "")
+    rows = [r for r in rows if name(r) not in ("합계", "비고")
+            and any(_count(r, k) is not None for k in ("istc_totqy", "tesstk_co", "distb_stock_co"))]
     preferred = [r for r in rows if "우선주" in name(r) or "의결권없는" in name(r)]
-    common = [r for r in rows if name(r) not in ("합계", "비고") and r not in preferred]
+    common = [r for r in rows if r not in preferred]
     if len(common) != 1:
         raise CollectError(f"DART 주식총수 현황에서 보통주 줄을 하나로 못 고름: {[r.get('se') for r in common]}")
-    if "보통주" not in name(common[0]) and any(_count(r, "istc_totqy") for r in preferred):
+    if "보통주" not in name(common[0]) and any("의결권없는" not in name(r) for r in preferred):
         raise CollectError(f"DART 주식총수 현황의 '{common[0].get('se')}' 줄은 보통주라는 말이 없고 우선주 줄에 숫자가 있어 쓰지 않아요")
     return common[0]
 
