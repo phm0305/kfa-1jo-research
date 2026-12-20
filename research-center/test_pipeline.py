@@ -387,6 +387,9 @@ def test_the_chart_follows_the_largest_real_product_and_says_why_when_there_is_n
     assert industry["series_label"] == "라면 매출 (II. 사업의 내용 품목 표 합계, 억원) [S2]"
     assert industry["series"] == [{"period": "2024", "value": 28140.5}, {"period": "2025", "value": 29909.8}]
     assert "주력 품목: 라면 (II-4 매출실적 표 합계 줄 중 2025년 매출이 가장 큰 품목" in p.bundle_text(bundle)
+    text_cell = sales_bundle(NONGSHIM_SALES)
+    text_cell.segments.loc[0, ["값", "상태"]] = ["기타는 별도로 표시하지 않았습니다.", c.REVIEW]
+    assert "기타는 별도로 표시하지 않았습니다." in p.bundle_text(text_cell)
 
     leftovers = sales_bundle([r for r in NONGSHIM_SALES if r[0] != "라면"])
     assert w.report_data(leftovers, {}, None)["industry"]["series_label"] == w.NEED

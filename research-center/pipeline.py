@@ -511,7 +511,8 @@ def _csv(table):
 
 def _eok(row):
     base, scale = UNITS.get(row["단위"], (None, None))
-    if base != "원" or is_blank(row["값"]) or row["항목"] in PER_SHARE_ITEMS:
+    # A flagged cell keeps the filing's text as its value (Samsung 2025: "기타는 별도로 표시하지 않았습니다.").
+    if base != "원" or is_blank(row["값"]) or isinstance(row["값"], str) or row["항목"] in PER_SHARE_ITEMS:
         return ""
     return f"{row['값'] * float(scale) / EOK:.1f}"
 
