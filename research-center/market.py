@@ -6,6 +6,7 @@ Both are appended after the engine's numbering by pipeline.build_bundle, so no e
     price_records()   공공데이터포털 금융위 주식시세 API에서 연말 종가와 최근 종가를 받아요. 키가 없거나 실패하면 "주가 없음"을 남겨요
     share_records()   사업보고서의 보통주 발행주식수, 자기주식수, 유통주식수와 우선주 유통주식수를 받아요
     price_problem()   종가가 실행일보다 7일 넘게 오래됐는지 봐요
+    preferred_records()  같은 회사의 상장 우선주를 찾아 종목별 종가와 상장주식수를 받아요 (시가총액에 더해요)
     owner_records()   지배주주순이익, 지배주주자본, 기본주당이익을 DART에서 받아요
     valuation_metrics()  EPS, BPS, 시가총액, PER, PBR을 계산해 지표 표 뒤에 붙여요
 """
@@ -33,6 +34,10 @@ MARKET_CLOSE = time(15, 30)
 DART_SOURCE = "DART 단일회사 전체 재무제표 API"
 VALUATION_NAMES = ("EPS", "BPS", "시가총액", "PER", "PBR")
 PRICE_METRICS = ("시가총액", "PER", "PBR")
+CLOSE = "종가"
+PREF_CLOSE, PREF_LISTED = "우선주 종가", "우선주 상장주식수"
+PREF_EXCLUDED = "우선주 제외"
+PREF_TOLERANCE_PCT = 1
 PER_SHARE_ITEMS = ("기본주당이익(연간)",)
 # account_id -> (row name, statements it may come from); the same accounts also appear in SCE with other meanings.
 OWNER_ITEMS = {
@@ -56,12 +61,11 @@ def pick_closes(prices, years, now):
 
 
 # Ported from verifier/maesu-objection/tribunal/external/datagokr.py (fetch)
-def fetch_closes(stock_code, begin, end, key):
-    """Daily closes from begin to end (YYYYMMDD) as a date-indexed table, only rows whose code is exactly stock_code."""
-    out, page = {}, 1
+def fetch_quotes(key, **query):
+    """Every row of the price API matching query, read page by page."""
+    out, page = [], 1
     while True:
-        resp = http_get(PRICE_URL, {"serviceKey": key, "resultType": "json", "numOfRows": PRICE_ROWS, "pageNo": page,
-                                    "likeSrtnCd": stock_code, "beginBasDt": begin, "endBasDt": end})
+        resp = http_get(PRICE_URL, {"serviceKey": key, "resultType": "json", "numOfRows": PRICE_ROWS, "pageNo": page, **query})
         # Key errors come back as an XML notice, not JSON.
         if not resp.text.lstrip().startswith("{"):
             notice = "SERVICE_KEY_IS_NOT_REGISTERED" if "SERVICE_KEY" in resp.text else resp.text[:80]
@@ -74,13 +78,24 @@ def fetch_closes(stock_code, begin, end, key):
         items = (body.get("items") or {}).get("item") or []
         if isinstance(items, dict):
             items = [items]
-        for it in items:
-            close, problem = to_number(it.get("clpr"))
-            if str(it.get("srtnCd", "")).zfill(6) == stock_code and not problem and close:
-                out[str(it.get("basDt"))] = close
+        out += items
         if page * PRICE_ROWS >= int(body.get("totalCount") or 0) or not items:
-            break
+            return out
         page += 1
+
+
+def _code(quote):
+    return str(quote.get("srtnCd", "")).zfill(6)
+
+
+def fetch_closes(stock_code, begin, end, key):
+    """Daily closes from begin up to, not including, end (YYYYMMDD) as a date-indexed table, only rows whose code is
+    exactly stock_code."""
+    out = {}
+    for it in fetch_quotes(key, likeSrtnCd=stock_code, beginBasDt=begin, endBasDt=end):
+        close, problem = to_number(it.get("clpr"))
+        if _code(it) == stock_code and not problem and close:
+            out[str(it.get("basDt"))] = close
     return pd.DataFrame({"Close": list(out.values())}, index=pd.to_datetime(list(out), format="%Y%m%d")).sort_index()
 
 
@@ -93,14 +108,41 @@ def price_records(stock_code, stock_name, years, now):
     closes = fetch_closes(stock_code, f"{min(years)}1201", now.strftime("%Y%m%d"), key)
     if closes.empty:
         raise CollectError(f"공공데이터포털에 {stock_code} 종가가 없어요")
-    return collect_table(pick_closes(closes, years, now), {"Close": ("종가", "원")}, level=1, source=PRICE_SOURCE,
+    return collect_table(pick_closes(closes, years, now), {"Close": (CLOSE, "원")}, level=1, source=PRICE_SOURCE,
                          source_url=PRICE_PAGE, reliability="상", basis=NOT_APPLICABLE, disclosed=SAME_AS_DATE,
                          stock_code=stock_code, stock_name=stock_name)
 
 
+def preferred_records(stock_code, stock_name, base_date):
+    """The close and listed share count on base_date of each listed preferred share, two rows per share; an empty
+    table when the company has none. A preferred share's code is the common code with a last character other than 0:
+    true of all 108 preferred shares and no common share among the 2,880 stocks listed on 2026-12-18."""
+    key = get_key("DATA_GO_KR_KEY")
+    if not key:
+        raise CollectError(NO_PRICE)
+    quotes = fetch_quotes(key, likeSrtnCd=stock_code[:5], basDt=base_date.replace("-", ""))
+    if stock_code not in map(_code, quotes):
+        raise CollectError(f"공공데이터포털에 {base_date} {stock_code} 시세가 없어 우선주를 찾지 못함")
+    out = []
+    for it in sorted(quotes, key=_code):
+        if _code(it)[:5] != stock_code[:5] or _code(it).endswith("0"):
+            continue
+        name = f"{str(it.get('itmsNm', '')).strip()} {_code(it)}"
+        close, listed = _count(it, "clpr"), _count(it, "lstgStCnt")
+        if not close or not listed:
+            raise CollectError(f"{name}의 종가나 상장주식수를 읽지 못함: {it.get('clpr')}, {it.get('lstgStCnt')}")
+        out += [{"항목": f"{PREF_CLOSE}({name})", "값": close, "단위": "원"},
+                {"항목": f"{PREF_LISTED}({name})", "값": listed, "단위": "주"}]
+    if not out:
+        return pd.DataFrame()
+    return finalize(pd.DataFrame(out), level=1, source=PRICE_SOURCE, source_url=PRICE_PAGE, reliability="상",
+                    basis=NOT_APPLICABLE, base_date=base_date, disclosed=SAME_AS_DATE, stock_code=stock_code, stock_name=stock_name)
+
+
 def current_price(prices):
-    """The latest close row, or None."""
-    return None if prices.empty else prices.loc[prices["기준일"].idxmax()]
+    """The latest close row of the common share, or None."""
+    closes = prices if prices.empty else prices[prices["항목"] == CLOSE]
+    return None if closes.empty else closes.loc[closes["기준일"].idxmax()]
 
 
 def price_problem(prices, today):
@@ -201,9 +243,25 @@ def _one(table, item, base_date=None):
     return hit.iloc[0] if len(hit) == 1 else None
 
 
-def valuation_metrics(records, prices, shares, stale, year, first_number, missing_note=""):
+def _preferred_note(quotes, listed, preferred, error):
+    """What a reader must know about the preferred part of the market cap, or "" when it agrees with DART."""
+    dart = 0 if preferred is None or is_blank(preferred["값"]) else float(preferred["값"])
+    if not quotes:
+        if not dart:
+            return ""
+        return f"{PREF_EXCLUDED}: {error or '주가 API에 상장된 우선주가 없음'} (DART 우선주 유통주식수 {dart:,.0f}주)"
+    if abs(listed - dart) <= dart * PREF_TOLERANCE_PCT / 100:
+        return ""
+    gap = f"{listed - dart:+,.0f}주" + (f", {(listed / dart - 1) * 100:+.2f}%" if dart else "")
+    return (f"우선주 상장주식수 합 {listed:,.0f}주({quotes[0][0]['기준일']})가 DART 우선주 유통주식수 {dart:,.0f}주"
+            + (f"({preferred['기준일']})" if preferred is not None else "") + f"와 다름({gap})")
+
+
+def valuation_metrics(records, prices, shares, stale, year, first_number, missing_note="", preferred_error=""):
     """EPS, BPS (parent owners' share over outstanding common plus preferred shares, as DART's basic EPS divides it),
-    market cap (close x issued common shares), PER and PBR, as engine metric rows numbered from first_number.
+    market cap (close x issued common shares, plus close x listed shares of each preferred share in prices), PER
+    (that market cap over the parent owners' income) and PBR, as engine metric rows numbered from first_number.
+    A market cap without its preferred shares, or whose preferred count is off DART's, keeps its value and says so in 이유.
     A metric without a usable input keeps no value and says why, as engine metrics do: a missing, flagged (확인 필요)
     or non-positive input, and for the price-based three a stale close."""
     base = f"{year}-12-31"
@@ -216,11 +274,15 @@ def valuation_metrics(records, prices, shares, stale, year, first_number, missin
     # DART's basic EPS splits the parent owners' income over common and preferred shares (Samsung 2025 notes:
     # 6,605원 for both), so dividing by common shares alone overstated Samsung's EPS by 15%.
     way = ". 회사 공시 기본주당이익과 같은 방식으로 우선주에도 나눔(공시는 가중평균 주식수, 여기는 연말 주식수)"
-    gap = ""
-    if all(row is not None for row in (issued, outstanding, preferred)):
-        diff = (issued["값"] / (outstanding["값"] + preferred["값"]) - 1) * 100
-        gap = (f". 시가총액은 보통주 발행주식수, PER은 보통주와 우선주 유통주식수 기준이라 시가총액 ÷ 지배주주순이익은 PER보다 "
-               f"{abs(diff):.2f}% {'큼' if diff >= 0 else '작음'}({'자기주식, 우선주' if preferred['값'] else '자기주식'} 때문)")
+    items = [] if prices.empty else prices.loc[prices["항목"].str.startswith(f"{PREF_CLOSE}("), "항목"]
+    quotes = [(_one(prices, item), _one(prices, item.replace(PREF_CLOSE, PREF_LISTED, 1))) for item in items]
+    cap_in = {"주가": price, "발행주식수": issued,
+              **{row["항목"]: row for pair in quotes for row in pair}}
+    pairs = [(close["항목"], count["항목"]) for close, count in quotes]
+    cap = lambda v: v["주가"] * v["발행주식수"] + sum(v[close] * v[count] for close, count in pairs)
+    names = ", ".join(close[len(PREF_CLOSE) + 1:-1] for close, _ in pairs)
+    cap_formula = "종가 × 발행주식수(보통주)" + (f" + 우선주 종목별 종가 × 상장주식수의 합({names})" if pairs else "")
+    note = "" if price is None else _preferred_note(quotes, sum(float(count["값"]) for _, count in quotes), preferred, preferred_error)
     shares_in = {"유통주식수": outstanding, "우선주 유통주식수": preferred}
     total = lambda v: v["유통주식수"] + v["우선주 유통주식수"]
     specs = [
@@ -228,11 +290,9 @@ def valuation_metrics(records, prices, shares, stale, year, first_number, missin
          ("유통주식수",), lambda v: v["지배주주순이익"] / total(v), base),
         ("BPS", "원", f"지배주주자본 ÷ {per_share}{way}", {"지배주주자본": equity, **shares_in},
          ("유통주식수",), lambda v: v["지배주주자본"] / total(v), base),
-        ("시가총액", "원", "종가 × 발행주식수(보통주)" + gap, {"주가": price, "발행주식수": issued},
-         ("발행주식수",), lambda v: v["주가"] * v["발행주식수"], None),
-        ("PER", "배", f"종가 ÷ EPS (EPS = 지배주주순이익(연간) ÷ {per_share})" + gap,
-         {"주가": price, "지배주주순이익": ni, **shares_in}, ("지배주주순이익", "유통주식수"),
-         lambda v: v["주가"] / (v["지배주주순이익"] / total(v)), None),
+        ("시가총액", "원", cap_formula, cap_in, ("발행주식수",), cap, None),
+        ("PER", "배", f"시가총액 ÷ 지배주주순이익(연간) (시가총액 = {cap_formula}). EPS는 유통주식수 기준이라 종가 ÷ EPS와 다를 수 있음",
+         {**cap_in, "지배주주순이익": ni}, ("발행주식수", "지배주주순이익"), lambda v: cap(v) / v["지배주주순이익"], None),
         ("PBR", "배", f"종가 ÷ BPS (BPS = 지배주주자본 ÷ {per_share})",
          {"주가": price, "지배주주자본": equity, **shares_in}, ("지배주주자본", "유통주식수"),
          lambda v: v["주가"] / (v["지배주주자본"] / total(v)), None),
@@ -256,7 +316,8 @@ def valuation_metrics(records, prices, shares, stale, year, first_number, missin
                     "입력 rid": [row["rid"] for row in found],
                     "source_id": sorted({row["source_id"] for row in found}, key=lambda s: int(s[1:])),
                     "기준일": base_date or (price["기준일"] if price is not None else base),
-                    "상태": REVIEW if reasons else COMPUTED, "이유": "; ".join(reasons)})
+                    "상태": REVIEW if reasons else COMPUTED,
+                    "이유": "; ".join([*reasons, *([note] if note and name in ("시가총액", "PER") else [])])})
     metrics = pd.DataFrame(out, columns=METRIC_COLUMNS)
     metrics["값"] = pd.Series([row["값"] for row in out], dtype=object)
     return metrics

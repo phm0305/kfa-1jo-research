@@ -62,6 +62,28 @@ def test_converted_report_passes_the_verifier_schema_with_short_ids_and_an_assum
     assert v.to_report(run_folder(tmp_path, "매수"))[0]["meta"]["opinion"] == "매수"
 
 
+def test_a_cap_with_preferred_shares_is_not_recomputed_from_the_common_share_alone(tmp_path):
+    from tribunal import formula_check
+    run_dir = run_folder(tmp_path)
+    bundle = json.loads((run_dir / "bundle.json").read_text(encoding="utf-8"))
+    preferred = "005380|우선주 종가(현대차우 005385)|해당 없음|2026-12-17|금융위원회 주식시세정보 API (공공데이터포털)"
+    row = {"단위": "원", "기준": "해당 없음", "source_id": "S7"}
+    bundle["rows"] += [{**row, "rid": "issued", "항목": "발행주식수(보통주)", "값": 100, "단위": "주", "기준일": "2025-12-31"},
+                       {**row, "rid": preferred, "항목": "우선주 종가(현대차우 005385)", "값": 5, "기준일": "2026-12-17"}]
+    metric = {"단위": "원", "기준일": "2026-12-17", "계산식": "x"}
+    eps = {**metric, "metric_id": "M7", "지표": "EPS", "값": 1000, "입력 rid": []}
+    per = {**metric, "metric_id": "M8", "지표": "PER", "단위": "배", "값": 999, "입력 rid": [PRICE]}
+
+    def recomputed(inputs, per_formula):
+        cap = {**metric, "metric_id": "M6", "지표": "시가총액", "값": 1, "입력 rid": inputs}
+        body = {**bundle, "metrics": [cap, eps, {**per, "계산식": per_formula}]}
+        (run_dir / "bundle.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+        return [r["name"].split()[-5] for r in formula_check.run(Report.model_validate(v.to_report(run_dir)[0]))]
+
+    assert recomputed([PRICE], "종가 ÷ EPS") == ["시가총액", "PER"]
+    assert recomputed([PRICE, preferred], "시가총액 ÷ 지배주주순이익(연간)") == []
+
+
 def test_results_group_by_part_map_counter_ids_back_and_flag_opinion_objections(tmp_path):
     run_dir = run_folder(tmp_path)
     out = run_dir / v.OUT

@@ -234,8 +234,9 @@ def test_valuation_metrics_follow_valuation_md_and_are_numbered_after_the_engine
     eps, bps = 170132973883 / 5834188, 2830704457688 / 5834188
     assert metrics.loc["EPS", "값"] == pytest.approx(eps) and metrics.loc["BPS", "값"] == pytest.approx(bps)
     assert metrics.loc["시가총액", "값"] == 345000 * 6082642
-    assert metrics.loc["PER", "값"] == pytest.approx(345000 / eps) and metrics.loc["PBR", "값"] == pytest.approx(345000 / bps)
-    assert "PER보다 4.26% 큼" in metrics.loc["시가총액", "계산식"] and "4.26%" in metrics.loc["PER", "계산식"]
+    assert metrics.loc["PER", "값"] == pytest.approx(345000 * 6082642 / 170132973883)
+    assert metrics.loc["PBR", "값"] == pytest.approx(345000 / bps)
+    assert (metrics["이유"] == "").all()
     assert (metrics["상태"] == e.COMPUTED).all()
 
 
@@ -252,6 +253,67 @@ def test_eps_and_bps_divide_by_common_and_preferred_shares_as_darts_basic_eps_do
     assert metrics.loc["EPS", "값"] == pytest.approx(170132973883 / (5834188 + 1000000))
     assert metrics.loc["BPS", "값"] == pytest.approx(2830704457688 / (5834188 + 1000000))
     assert "회사 공시 기본주당이익과 같은 방식" in metrics.loc["EPS", "계산식"] and "1,000,000주" in metrics.loc["EPS", "계산식"]
+
+
+def hyundai_metrics(monkeypatch, quotes, dart_preferred, error=""):
+    """Metrics of a company whose common share has 100 issued shares at 1,000원 and an income of 10,000원."""
+    monkeypatch.setattr(m, "get_key", lambda name: "key")
+    monkeypatch.setattr(m, "http_get", lambda url, params: fake_quotes(*quotes))
+    bundle = market_bundle()
+    sources, preferred = p.attach_rows(bundle.sources, m.preferred_records("005380", "현대차", "2026-11-19")) if quotes else (bundle.sources, pd.DataFrame())
+    prices = pd.concat([bundle.prices.assign(출처=m.PRICE_SOURCE), preferred], ignore_index=True)
+    shares = bundle.shares.assign(값=[100.0, 0.0, 100.0, float(dart_preferred)])
+    records = pd.concat([bundle.records, owner_rows(net_income=10000)], ignore_index=True)
+    return prices, m.valuation_metrics(records, prices, shares, "", 2025, 2, preferred_error=error).set_index("지표")
+
+
+QUOTES = [{"basDt": "20261119", "srtnCd": code, "itmsNm": name, "clpr": close, "lstgStCnt": count} for code, name, close, count in (
+    ("005380", "현대차", "1000", "100"), ("005385", "현대차우", "500", "20"), ("00538K", "현대차4우(전환)", "400", "10"),
+    ("105385", "다른회사우", "9", "9"))]
+
+
+def test_market_cap_adds_each_preferred_share_at_its_own_price_and_per_uses_that_cap(monkeypatch):
+    prices, metrics = hyundai_metrics(monkeypatch, QUOTES, 30)
+
+    assert metrics.loc["시가총액", "값"] == 1000 * 100 + 500 * 20 + 400 * 10
+    assert metrics.loc["PER", "값"] == pytest.approx(114000 / 10000)
+    assert "현대차우 005385, 현대차4우(전환) 00538K" in metrics.loc["시가총액", "계산식"]
+    assert (metrics["이유"] == "").all()
+    # the preferred rows share the close's date, and must not be read as the current price
+    assert m.current_price(prices)["값"] == 1000 and len(prices) == 5
+
+
+def test_a_preferred_count_over_one_percent_off_darts_is_noted_beside_the_value(monkeypatch):
+    within = hyundai_metrics(monkeypatch, QUOTES, 30.2)[1]
+    over = hyundai_metrics(monkeypatch, QUOTES, 25)[1]
+
+    assert within.loc["시가총액", "이유"] == ""
+    assert over.loc["시가총액", "값"] == 114000 and over.loc["시가총액", "상태"] == e.COMPUTED
+    assert "+5주, +20.00%" in over.loc["시가총액", "이유"]
+
+
+def test_without_preferred_prices_the_cap_is_common_only_and_says_so(monkeypatch):
+    metrics = hyundai_metrics(monkeypatch, [], 30, error="공공데이터포털 오류: 점검 중")[1]
+
+    assert metrics.loc["시가총액", "값"] == 100000 and metrics.loc["PER", "값"] == 10
+    for name in ("시가총액", "PER"):
+        assert metrics.loc[name, "이유"] == "우선주 제외: 공공데이터포털 오류: 점검 중 (DART 우선주 유통주식수 30주)"
+    assert hyundai_metrics(monkeypatch, [], 0, error="공공데이터포털 오류: 점검 중")[1].loc["시가총액", "이유"] == ""
+    monkeypatch.setattr(m, "http_get", lambda url, params: fake_quotes({**QUOTES[1], "clpr": ""}, QUOTES[0]))
+    with pytest.raises(c.CollectError, match="현대차우 005385의 종가"):
+        m.preferred_records("005380", "현대차", "2026-11-19")
+
+
+def test_a_cap_without_preferred_shares_is_labelled_on_the_page():
+    import web_report as w
+    bundle = market_bundle()
+    records = pd.concat([bundle.records, owner_rows()], ignore_index=True)
+    shares = bundle.shares.assign(값=bundle.shares["값"].where(bundle.shares["항목"] != m.SHARES_ITEMS[3], 1000000))
+    metrics = m.valuation_metrics(records, bundle.prices, shares, "", 2026, 2)
+    page = w.report_data(p.Bundle("004370", "농심", 2026, records, metrics, bundle.sources, prices=bundle.prices, shares=shares), {}, None)
+
+    labels = [item["label"] for item in page["key_metrics"]]
+    assert [x for x in labels if "우선주 제외" in x] == ["시가총액 (M4) 우선주 제외", "PER (M5) 우선주 제외"]
 
 
 def test_a_stale_close_blocks_only_the_price_based_metrics():
@@ -285,7 +347,7 @@ def test_a_per_written_from_the_metric_table_is_judged_by_the_number_check():
     records = pd.concat([bundle.records, owner_rows()], ignore_index=True)
     metrics = pd.concat([bundle.metrics, metrics_for()], ignore_index=True)
     per = metrics[metrics["지표"] == "PER"].iloc[0]
-    claims = [{"claim_id": "C-1", "문장": "PER 11.83배", "근거": [[per["metric_id"], "11.83", "배"]]},
+    claims = [{"claim_id": "C-1", "문장": "PER 12.33배", "근거": [[per["metric_id"], "12.33", "배"]]},
               {"claim_id": "C-2", "문장": "PER 13배", "근거": [[per["metric_id"], "13", "배"]]}]
 
     checked = e.check_claims(claims, metrics, records)
@@ -325,6 +387,7 @@ def test_part_questions_stay_the_same_when_only_the_run_date_changes(monkeypatch
     monkeypatch.setattr(p, "fact_tables", lambda *args: (pd.DataFrame(), []))
     monkeypatch.setattr(p, "industry_code", lambda code, key: "10790")
     monkeypatch.setattr(p, "price_records", lambda *args: closes)
+    monkeypatch.setattr(p, "preferred_records", lambda *args: pd.DataFrame())
     monkeypatch.setattr(p, "share_records", lambda *args: shares)
     monkeypatch.setattr(p, "owner_records", lambda *args: owner_rows())
     specs = {n: p.load_prompt(PROMPTS / f"{n}.md") for n in p.PART_NAMES}

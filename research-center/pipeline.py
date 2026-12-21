@@ -32,7 +32,8 @@ from excerpt_check import excerpt_check
 from engine import (COMPUTED, FIX, METRIC_COLUMNS, METRIC_SPECS, RETRY_CODES, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
                     compute_metrics, load_claims, render_check, with_ids)
 from layout import PAGES, PREFIX_PAGES
-from market import (PER_SHARE_ITEMS, PRICE_METRICS, SHARES_ITEMS, VALUATION_NAMES, current_price, owner_records, price_problem, price_records, share_records,
+from market import (PER_SHARE_ITEMS, PRICE_METRICS, SHARES_ITEMS, VALUATION_NAMES, current_price, owner_records, preferred_records, price_problem,
+                    price_records, share_records,
                     valuation_metrics)
 
 EOK = 10 ** 8
@@ -186,6 +187,13 @@ def build_bundle(stock_code, year, n_years, api_key):
     sources, prices, price_error = append_source(sources, lambda: price_records(stock_code, name, years, now))
     sources, shares, shares_error = append_source(sources, lambda: share_records(stock_code, name, year, api_key))
     stale = "" if prices.empty else price_problem(prices, now.date())
+    preferred_error = ""
+    if not prices.empty:
+        try:
+            sources, preferred = attach_rows(sources, preferred_records(stock_code, name, current_price(prices)["기준일"]))
+            prices = pd.concat([prices, preferred], ignore_index=True)
+        except CollectError as err:
+            preferred_error = str(err)
     try:
         owners, owner_error = owner_records(stock_code, name, year, api_key, sources), ""
     except CollectError as err:
@@ -198,7 +206,7 @@ def build_bundle(stock_code, year, n_years, api_key):
         sources = pd.concat([sources, pd.DataFrame([{
             "source_id": f"S{len(sources) + 1}", "출처": KSIC_SOURCE, "출처 URL": KSIC_URL, "줄 수": 1,
             "수집 방법": "3 파일 다운로드", "신뢰도": "상", "기준일 범위": KSIC_AS_OF}])], ignore_index=True)
-    metrics = pd.concat([metrics, valuation_metrics(records, prices, shares, stale, year, len(metrics) + 1, owner_error)],
+    metrics = pd.concat([metrics, valuation_metrics(records, prices, shares, stale, year, len(metrics) + 1, owner_error, preferred_error)],
                         ignore_index=True)
     metrics = pd.concat([metrics, export_share_metrics(segments, stock_code, years, len(metrics) + 1)], ignore_index=True)
     metrics = pd.concat([metrics, overseas_share_metrics(segments, years, len(metrics) + 1)], ignore_index=True)
@@ -1031,6 +1039,9 @@ def run(stock_code, year, prompts_dirs, run_dir, api_key, dart_key, max_qa_round
         caller.status.append(("주가", "⚠" if bundle.prices.empty or bundle.price_stale else "✅",
                               price_line(bundle) + (f". 괴리율: 검증 실패 ({bundle.price_stale})" if bundle.price_stale else "")))
         caller.status.append(("주식수", "⚠" if bundle.shares.empty else "✅", shares_line(bundle)))
+        cap = bundle.metrics[bundle.metrics["지표"] == "시가총액"]
+        if len(cap) and cap["상태"].iloc[0] == COMPUTED and cap["이유"].iloc[0]:
+            caller.status.append(("시가총액", "⚠", cap["이유"].iloc[0]))
         if eps_line(bundle):
             caller.status.append(("EPS 대조", "ℹ", eps_line(bundle)))
         _end(caller, stage, started)

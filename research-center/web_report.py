@@ -14,7 +14,7 @@ from pathlib import Path
 
 from collect import is_blank
 from engine import FIX, PASS
-from market import PER_SHARE_ITEMS, current_price
+from market import PER_SHARE_ITEMS, PREF_EXCLUDED, current_price
 from pipeline import _eok, all_rows, business_products, ksic_source, main_product
 
 TEMPLATE = Path(__file__).resolve().parent / "web" / "template.html"
@@ -103,7 +103,7 @@ def report_data(bundle, pages, checked):
     part_texts = [_text(pages.get(p, {})) for p in PANEL_PAGES.values()]
     by_year = lambda table, y: table[table["기준일"].str[:4] == str(y)]
 
-    key_metrics = [{"label": f"{m['지표']} ({m['metric_id']})", "value": _number(m["값"], 2), "unit": m["단위"], "star": False,
+    key_metrics = [{"label": f"{m['지표']} ({m['metric_id']})" + (f" {PREF_EXCLUDED}" if PREF_EXCLUDED in (m["이유"] or "") else ""), "value": _number(m["값"], 2), "unit": m["단위"], "star": False,
                     "why": _why(m["metric_id"], part_texts),
                     "source": source_of.get(m["입력 rid"][0]) if len(m["입력 rid"]) else None}
                    for _, m in by_year(metrics, year).iterrows()]

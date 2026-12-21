@@ -23,6 +23,7 @@ sys.path[:0] = [str(ROOT / "engine"), str(ROOT / "research-center")]
 import pandas as pd  # noqa: E402
 
 from engine import _complete_rid  # noqa: E402
+from market import PREF_CLOSE  # noqa: E402
 from pipeline import drop_code_numbers, link_cited_numbers  # noqa: E402
 from web_report import DATA_BLOCK, _fill_block  # noqa: E402
 
@@ -88,6 +89,15 @@ def to_report(run_dir):
         found = re.match(r"(\d{4})-\d{2}-\d{2}$", _text(base_date))
         return f"{name} {found.group(1)}년" if found else name
 
+    def metric_name(m):
+        # The verifier recomputes 시가총액 as price x common shares and PER as price ÷ EPS. Ours adds the preferred
+        # shares and divides the market cap by income, so both get a name its fixed formulas skip.
+        if m["지표"] == "PER" and m["계산식"].startswith("시가총액 ÷"):
+            return "PER (시장가치 ÷ 지배주주 이익)"
+        if m["지표"] == "시가총액" and PREF_CLOSE in " ".join(m["입력 rid"]):
+            return "시가총액 (보통주·우선주 합산)"
+        return m["지표"]
+
     summary, meta = data["summary"], data["meta"]
     opinion = summary.get("opinion")
     assumed = opinion not in OPINIONS
@@ -110,7 +120,7 @@ def to_report(run_dir):
         "data_rows": [{"rid": short[r["rid"]], "item": item(r["항목"], r["기준일"]), "value": _text(r["값"]), "unit": _text(r.get("단위")),
                        "basis": _text(r.get("기준")), "as_of": _text(r.get("기준일")), "source": _text(r.get("source_id"))}
                       for r in bundle["rows"]] +
-                     [{"rid": short[m["metric_id"]], "item": item(m["지표"], m["기준일"]), "value": _text(m["값"]), "unit": _text(m["단위"]),
+                     [{"rid": short[m["metric_id"]], "item": item(metric_name(m), m["기준일"]), "value": _text(m["값"]), "unit": _text(m["단위"]),
                        "as_of": _text(m["기준일"]),
                        "source": f"엔진 계산({m['metric_id']}), 입력: {', '.join(short.get(r, r) for r in m['입력 rid'])}"}
                       for m in bundle["metrics"]],
