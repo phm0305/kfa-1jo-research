@@ -11,10 +11,12 @@ research-center/ on sys.path. Member-facing messages are Korean on purpose.
 """
 
 import difflib
+import hashlib
 import json
 import re
 import shutil
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -27,7 +29,7 @@ from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_da
 from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, FACT_KINDS, excerpts, is_total_row,
                       fact_tables, fetch_document, industry_code, industry_name, load_document, report_rcept_no, segment_sales)
 from excerpt_check import excerpt_check
-from engine import (COMPUTED, FIX, METRIC_COLUMNS, METRIC_SPECS, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
+from engine import (COMPUTED, FIX, METRIC_COLUMNS, METRIC_SPECS, RETRY_CODES, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
                     compute_metrics, load_claims, render_check, with_ids)
 from layout import PAGES, PREFIX_PAGES
 from market import (PER_SHARE_ITEMS, PRICE_METRICS, SHARES_ITEMS, VALUATION_NAMES, current_price, owner_records, price_problem, price_records, share_records,
@@ -44,6 +46,9 @@ GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 DAILY_LIMIT = 20
 # shortcut: the quota day starts at midnight US Pacific = 17:00 KST in winter; it is 16:00 KST from March to early November.
 QUOTA_DAY_START_HOUR = 17
+# One JSON line per failed request, written the moment it fails, so stopping a run halfway loses none.
+FAILURE_LOG = "실패_요청.jsonl"
+FAILURE_TEXT_CHARS = 200
 PART_NAMES = ("industry", "company", "valuation")
 # Each member's latest prompt (and section.html) in members/<part>/ comes first; the top-level prompts/ is the fallback.
 # The web app and the notebook both pass this list, so every part runs with its member's prompt on GitHub.
@@ -715,6 +720,38 @@ def _norm(text):
     return re.sub(r"\s", "", text)
 
 
+def _question_id(prompt):
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+
+
+@contextmanager
+def _failures_logged(path, stage, prompt):
+    """Append every failed Gemini request made inside the block to path.
+    The client method is wrapped because the engine (a copy, never edited here) reports its failed tries only
+    after an answer arrives; drop this when the shared engine writes them itself."""
+    from google.genai import models
+    send = models.Models.generate_content
+
+    def logged(self, *args, **kwargs):
+        try:
+            return send(self, *args, **kwargs)
+        except Exception as err:
+            text = str(err)
+            entry = {"호출 시각": now_kst(), "단계": stage, "모델": kwargs["model"], "상태 코드": getattr(err, "code", None),
+                     # Read from the whole text: Google names the daily limit about 1,100 characters in.
+                     "하루 한도": "PerDay" in text, "원문": text[:FAILURE_TEXT_CHARS], "질문 지문": _question_id(prompt)}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as log:
+                log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            raise
+
+    models.Models.generate_content = logged
+    try:
+        yield
+    finally:
+        models.Models.generate_content = send
+
+
 class _Caller:
     """ask_claims plus bookkeeping: counts real Gemini calls, and in a later QA round reuses the
     previous round's file when the question is unchanged, so an untouched part is never asked twice."""
@@ -733,7 +770,8 @@ class _Caller:
         path = self.run_dir / f"{stage}_r{rnd}.json"
         record = path.with_name(f"{path.stem}_기록.json")
         before = record.stat().st_mtime_ns if record.exists() else None
-        ask_claims(prompt, self.api_key, path, GEMINI_MODEL, GEMINI_FALLBACK_MODEL)
+        with _failures_logged(self.run_dir / FAILURE_LOG, path.stem, prompt):
+            ask_claims(prompt, self.api_key, path, GEMINI_MODEL, GEMINI_FALLBACK_MODEL)
         called = before != record.stat().st_mtime_ns
         self.calls += called
         self.reused += not called
@@ -808,11 +846,27 @@ def _limit_hit(record):
     return any(GEMINI_MODEL in e and "PerDay" in e for e in record.get("오류") or [])
 
 
+def _error_head(error):
+    """(model, status code) from an engine error text such as "gemini-3.8-flash 503: 503 UNAVAILABLE ..."."""
+    found = re.match(r"(\S+) (\d{3}):", error)
+    return (found[1], int(found[2])) if found else (None, None)
+
+
 def calls_since(dirs, since):
-    """Answered Gemini calls per model in the record files (*_기록.json) under dirs since `since`, and whether
-    any of them saw the main model's daily-limit error. The count undercounts: a record is overwritten when
-    its question changes, and calls made elsewhere leave none; the limit error does not."""
-    counts, hit, seen = Counter(), False, set()
+    """(answered, failed, hit): Gemini requests per model under dirs since `since`, and whether any of them saw the
+    main model's daily-limit error. Failed ones are those the server turned away (RETRY_CODES); a request that never
+    reached it, such as one made offline, uses no quota. Still an undercount: a record is overwritten when its
+    question changes, and requests made elsewhere leave none; the limit error does not."""
+    answered, in_records, in_logs, hit, seen = Counter(), Counter(), Counter(), False, set()
+
+    def entries(text):
+        try:
+            entry = json.loads(text)
+            called = datetime.strptime(entry["호출 시각"], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
+        except (json.JSONDecodeError, KeyError, ValueError, TypeError):
+            return None
+        return entry if called >= since else None
+
     for folder in dirs:
         for path in Path(folder).rglob("*_기록.json"):
             text = path.read_text(encoding="utf-8")
@@ -820,25 +874,40 @@ def calls_since(dirs, since):
             if text in seen:
                 continue
             seen.add(text)
-            try:
-                record = json.loads(text)
-                called = datetime.strptime(record["호출 시각"], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
-            except (json.JSONDecodeError, KeyError, ValueError, TypeError):
+            record = entries(text)
+            if record is None:
                 continue
-            if called >= since:
-                counts[record.get("모델")] += 1
-                hit = hit or _limit_hit(record)
-    return counts, hit
+            answered[record.get("모델")] += 1
+            hit = hit or _limit_hit(record)
+            for error in record.get("오류") or []:
+                model, code = _error_head(error)
+                if code in RETRY_CODES:
+                    in_records[_question_id(record.get("질문") or ""), model] += 1
+        for path in Path(folder).rglob(FAILURE_LOG):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                entry = entries(line)
+                if entry is None or entry.get("상태 코드") not in RETRY_CODES:
+                    continue
+                in_logs[entry.get("질문 지문"), entry.get("모델")] += 1
+                hit = hit or (entry.get("모델") == GEMINI_MODEL and bool(entry.get("하루 한도")))
+    # An answered question's failed tries are in both its record and the log, a question that never got an answer is
+    # only in the log, and a record older than the log is only in the records, so the larger count is the real one.
+    failed = Counter()
+    for question, model in {*in_records, *in_logs}:
+        failed[model] += max(in_records[question, model], in_logs[question, model])
+    return answered, failed, hit
 
 
 def _check_budget(quota_dirs, qa_rounds):
     """Print what the record files say about today's quota; stop before any call when even a run
     with nothing to fix cannot finish on the main model."""
     start = quota_day_start(datetime.now(KST))
-    used, hit = calls_since(quota_dirs, start)
-    left = 0 if hit else DAILY_LIMIT - used[GEMINI_MODEL]
-    print(f"📊 오늘 한도 구간({start:%m/%d %H:%M}~) 기록 파일 기준 호출: "
-          + (", ".join(f"{m} {n}번" for m, n in used.items()) or "없음"))
+    answered, failed, hit = calls_since(quota_dirs, start)
+    left = 0 if hit else max(0, DAILY_LIMIT - answered[GEMINI_MODEL] - failed[GEMINI_MODEL])
+    print(f"📊 오늘 한도 구간({start:%m/%d %H:%M}~) 기록 파일 기준 보낸 요청: "
+          + (", ".join(f"{m} {answered[m] + failed[m]}번(답 받음 {answered[m]}, 실패 {failed[m]})"
+                       for m in sorted({*answered, *failed}, key=str)) or "없음"))
+    print("   실패한 요청(503, 429)과 그 재시도도 하루 한도에서 빠질 수 있어서 함께 세요")
     if hit:
         print(f"   기본 모델은 이번 구간에 이미 하루 한도 오류(429)가 기록돼 있어요. 남은 횟수 0번으로 봐요")
     else:

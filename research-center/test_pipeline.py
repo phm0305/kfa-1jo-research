@@ -9,8 +9,10 @@ import re
 import shutil
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 import collect as c
 import engine as e
@@ -217,6 +219,59 @@ def test_a_recorded_daily_limit_error_counts_as_no_calls_left_whatever_the_count
     result = p.run("004370", 2025, [PROMPTS], tmp_path / "run", "key", "dart", quota_dirs=[quota])
 
     assert calls == [] and result.status[-1][0] == "호출 예산"
+
+
+def failing_client(monkeypatch, outcomes):
+    """The real client raises or answers the next of outcomes on each request; the engine's waits take no time."""
+    from google.genai import errors, models
+    outcomes = iter(outcomes)
+
+    def send(self, *, model, contents, config):
+        outcome = next(outcomes)
+        if isinstance(outcome, str):
+            return SimpleNamespace(text=outcome)
+        raise errors.APIError(outcome[0], {"error": {"code": outcome[0], "message": outcome[1], "status": "X"}})
+
+    monkeypatch.setattr(models.Models, "generate_content", send)
+    monkeypatch.setattr(e.time, "sleep", lambda seconds: None)
+
+
+LONG_AGO = datetime(2000, 1, 1, tzinfo=c.KST)
+
+
+def test_failed_requests_are_logged_as_they_happen_and_counted_once(tmp_path, monkeypatch):
+    caller = p._Caller(tmp_path / "run", "key")
+    failing_client(monkeypatch, [(503, "busy " * 100)] * 5 + [(503, "busy"), "{}"])
+    with pytest.raises(c.CollectError):
+        caller.ask("industry", 0, "never answered")
+    caller.ask("company", 0, "answered on the second try")
+
+    log = [json.loads(x) for x in (tmp_path / "run" / p.FAILURE_LOG).read_text(encoding="utf-8").splitlines()]
+    assert [(x["단계"], x["상태 코드"], x["모델"]) for x in log] == \
+        [("industry_r0", 503, p.GEMINI_MODEL)] * 4 + [("industry_r0", 503, p.GEMINI_FALLBACK_MODEL),
+                                                      ("company_r0", 503, p.GEMINI_MODEL)]
+    assert len(log[0]["원문"]) == 200 and log[0]["원문"].startswith("503 ")
+    # company's failure is in its record too, and a later folder holds a copy of that record
+    shutil.copytree(tmp_path / "run", tmp_path / "later", ignore=shutil.ignore_patterns(p.FAILURE_LOG))
+    assert p.calls_since([tmp_path], LONG_AGO) == ({p.GEMINI_MODEL: 1}, {p.GEMINI_MODEL: 5, p.GEMINI_FALLBACK_MODEL: 1}, False)
+
+
+def test_a_logged_daily_limit_named_after_the_kept_text_still_means_no_calls_left(tmp_path, monkeypatch):
+    failing_client(monkeypatch, [(429, "x" * 1100 + "GenerateRequestsPerDayPerProjectPerModel-FreeTier")] * 5)
+    with pytest.raises(c.CollectError):
+        p._Caller(tmp_path, "key").ask("industry", 0, "q")
+    assert p.calls_since([tmp_path], LONG_AGO)[2]
+
+
+def test_failed_requests_alone_can_stop_a_run_before_it_starts(tmp_path, monkeypatch, capsys):
+    line = {"호출 시각": c.now_kst(), "모델": p.GEMINI_MODEL, "상태 코드": 503, "하루 한도": False, "질문 지문": "a"}
+    (tmp_path / p.FAILURE_LOG).write_text((json.dumps(line) + "\n") * (p.DAILY_LIMIT - p.min_calls(1)), encoding="utf-8")
+    p._check_budget([tmp_path], 1)
+    assert "실패한 요청(503, 429)" in capsys.readouterr().out
+    with (tmp_path / p.FAILURE_LOG).open("a", encoding="utf-8") as log:
+        log.write(json.dumps(line) + "\n")
+    with pytest.raises(c.CollectError, match="남은 횟수\\(6번\\).*최소 호출 수\\(7번\\)"):
+        p._check_budget([tmp_path], 1)
 
 
 def test_hitting_the_daily_limit_mid_run_stops_after_that_stage_and_still_writes_the_record(tmp_path, monkeypatch):
