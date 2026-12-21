@@ -23,7 +23,7 @@ sys.path[:0] = [str(ROOT / "engine"), str(ROOT / "research-center")]
 import pandas as pd  # noqa: E402
 
 from engine import _complete_rid  # noqa: E402
-from market import PREF_CLOSE  # noqa: E402
+from market import LISTED, PREF_CLOSE, SHARES_ITEMS  # noqa: E402
 from pipeline import drop_code_numbers, link_cited_numbers  # noqa: E402
 from web_report import DATA_BLOCK, _fill_block  # noqa: E402
 
@@ -37,6 +37,7 @@ OPINIONS = ("매수", "보유", "매도")
 ASSUMED = "투자의견 미정, 보유로 가정"
 FAILED = "검증을 끝내지 못했어요:"
 CLOSE, PAST_CLOSE = "종가", "종가 (연말 기록)"
+ISSUED, PAST_ISSUED = SHARES_ITEMS[0], f"{SHARES_ITEMS[0]} (연말 기록)"
 # The verifier's per-claim evidence status (tribunal/evidence.py _claim_status) in three buckets for the screen.
 EVIDENCE = {"근거 확인": "일치", "일부 확인": "일치", "실제 수치 불일치": "불일치", "근거 미확인": "검증 불가",
             "숫자 근거 없음": "검증 불가"}
@@ -80,20 +81,21 @@ def to_report(run_dir):
 
     closes = [r["기준일"] for r in bundle["rows"] if r["항목"] == CLOSE]
     latest = max(closes, default=None)
+    has_listed = any(r["항목"] == LISTED for r in bundle["rows"])
 
     def item(name, base_date):
         # The verifier's formula check reads every row named 종가 as the current price, so year-end closes get a name it skips.
         name = PAST_CLOSE if name == CLOSE and base_date != latest else name
+        # It also takes listed and issued shares for one item, so two different counts would be reported as a contradiction.
+        name = PAST_ISSUED if name == ISSUED and has_listed else name
         # The verifier drops ISO dates before looking for a year and otherwise assumes the latest fiscal year,
         # so the year goes into the name (a 2024 row was checked against the 2025 filing).
         found = re.match(r"(\d{4})-\d{2}-\d{2}$", _text(base_date))
         return f"{name} {found.group(1)}년" if found else name
 
     def metric_name(m):
-        # The verifier recomputes 시가총액 as price x common shares and PER as price ÷ EPS. Ours adds the preferred
-        # shares and divides the market cap by income, so both get a name its fixed formulas skip.
-        if m["지표"] == "PER" and m["계산식"].startswith("시가총액 ÷"):
-            return "PER (시장가치 ÷ 지배주주 이익)"
+        # The verifier recomputes 시가총액 as price x common shares. A cap that adds preferred shares gets a name its
+        # fixed formula skips.
         if m["지표"] == "시가총액" and PREF_CLOSE in " ".join(m["입력 rid"]):
             return "시가총액 (보통주·우선주 합산)"
         return m["지표"]
