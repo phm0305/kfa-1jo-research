@@ -33,7 +33,7 @@
 ### 키 받기
 
 - Anthropic: Claude Console(platform.claude.com)에 가입하고 API Keys 메뉴에서 키를 만들어요. 무료 한도가 없고 쓴 만큼 돈이 들어서, 먼저 결제 수단이나 크레딧을 넣어야 호출이 돼요.
-- OpenAI: platform.openai.com에 가입하고 API keys 메뉴에서 새 키를 만들어요. 여기도 쓴 만큼 돈이 들어요.
+- OpenAI: 공식 키 발급 페이지는 https://platform.openai.com/api-keys 예요. 발급 순서와 결제 조건은 확인 필요예요.
 - 키는 레포 맨 위 `.env`에 `ANTHROPIC_API_KEY=키값`, `OPENAI_API_KEY=키값`처럼 한 줄씩 적고, Colab에서는 Secrets에 같은 이름으로 넣어요. 코드나 지시서, 채팅에는 붙여넣지 않아요.
 
 ### 검증기를 Claude로 돌리기 (코드 수정 없이 되는 부분)
