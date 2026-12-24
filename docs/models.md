@@ -7,7 +7,7 @@
 | 무엇 | 지금 값 | 바꾸는 곳 |
 |---|---|---|
 | 엔진 기본 모델 | `gemini-3.8-flash` | `research-center/pipeline.py`의 `GEMINI_MODEL` |
-| 엔진 예비 모델 | `gemini-3.5-flash-lite` | `research-center/pipeline.py`의 `GEMINI_FALLBACK_MODEL` |
+| 엔진 예비 모델 | `gemini-3.7-flash` | `research-center/pipeline.py`의 `GEMINI_FALLBACK_MODEL` |
 | 검증기 모델 | `gemini-3.5-flash` | `research-center/verifier.yaml`의 `providers` → `gemini` → `model` |
 | 검증기 모델, 이번 한 번만 | 위 값 | `py research-center/verify.py <실행 폴더> --model <모델 이름>` |
 

@@ -42,7 +42,7 @@ EXCERPT_SECTIONS = (1, 2, 3, 7)
 # shortcut: temporary cap (11/15 decision); Nongshim's section 7 is 18,504 chars, revisit once part prompts exist.
 EXCERPT_MAX_CHARS = 6000
 GEMINI_MODEL = "gemini-3.8-flash"
-GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = "gemini-3.7-flash"
 # Free tier, per key and model, from the 429 text of 11/16 (GenerateRequestsPerDayPerProjectPerModel-FreeTier).
 DAILY_LIMIT = 20
 # shortcut: the quota day starts at midnight US Pacific = 17:00 KST in winter; it is 16:00 KST from March to early November.
