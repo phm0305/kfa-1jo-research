@@ -272,6 +272,9 @@ def test_failed_requests_alone_can_stop_a_run_before_it_starts(tmp_path, monkeyp
         log.write(json.dumps(line) + "\n")
     with pytest.raises(c.CollectError, match="남은 횟수\\(6번\\).*최소 호출 수\\(7번\\)"):
         p._check_budget([tmp_path], 1)
+    monkeypatch.setenv("GEMINI_DAILY_LIMIT", "1000")
+    p._check_budget([tmp_path], 1)
+    assert "하루 한도 1000번" in capsys.readouterr().out
 
 
 def test_hitting_the_daily_limit_mid_run_stops_after_that_stage_and_still_writes_the_record(tmp_path, monkeypatch):

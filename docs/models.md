@@ -20,6 +20,8 @@
 
 무료 한도는 키 하나, 모델 하나에 하루 20번이에요. 한국 시간 오후 5시에 다시 차요(3월부터 11월 초까지는 오후 4시).
 
+유료 결제를 켰으면 `.env`에 `GEMINI_DAILY_LIMIT`을 넣어요(예: `GEMINI_DAILY_LIMIT=1000`). 없으면 무료 한도인 20번으로 세요.
+
 실패한 요청도 한도에서 빠질 수 있어요(12/22에는 기본 모델에 24번째 요청에서 429). 그래서 엔진은 실행을 시작하기 전에 오늘 이미 보낸 요청을 답 받은 것과 실패한 것으로 나눠 세어 보여 주고(실패는 실행 폴더의 `실패_요청.jsonl`에 바로바로 남아요), 남은 횟수가 문제없는 실행 한 번(7번)보다 적으면 시작하지 않아요. 실패한 요청을 모두 한도에서 뺀 것으로 세기 때문에, 화면의 남은 횟수는 실제보다 적게 나올 수 있어요. 반대로 다른 PC나 Colab에서 같은 키로 부른 요청은 이 PC의 기록에 없어서 세지 못하니, 실제 남은 횟수는 화면에 나온 것보다 적을 수 있어요.
 
 - 리포트 한 번: 고칠 것이 없으면 7번, 많으면 최대 28번(품질 점검 1바퀴 기준).
@@ -49,7 +51,7 @@
 엔진은 Google 라이브러리로 Gemini만 불러요. 바꾸려면 아래를 함께 고쳐야 해요.
 
 - `engine/engine.py`의 `_call_gemini`: 실제로 AI를 부르는 곳. 다른 회사 라이브러리로 부르는 함수가 새로 필요해요.
-- `research-center/pipeline.py`의 `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `_Caller`(키 전달), `_failures_logged`(Google 라이브러리를 가로채 실패를 기록함), `_limit_hit`과 `calls_since`(Gemini 오류 글의 "PerDay"로 하루 한도를 알아봄), `DAILY_LIMIT`(Gemini 무료 한도 20번 기준).
+- `research-center/pipeline.py`의 `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `_Caller`(키 전달), `_failures_logged`(Google 라이브러리를 가로채 실패를 기록함), `_limit_hit`과 `calls_since`(Gemini 오류 글의 "PerDay"로 하루 한도를 알아봄), `DAILY_LIMIT`(`.env`에 `GEMINI_DAILY_LIMIT`이 없을 때 쓰는 Gemini 무료 한도 20번).
 - 키 이름: `app.py`, `run.py`, `notebooks/research_center.ipynb`가 `GEMINI_API_KEY`를 읽어요.
 - 테스트: `research-center/test_pipeline.py`가 Gemini 오류 모양을 흉내 내서 확인해요.
 

@@ -25,7 +25,7 @@ import pandas as pd
 import yaml
 
 import dummy
-from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, is_blank, now_kst, to_number
+from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, get_key, is_blank, now_kst, to_number
 from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, FACT_KINDS, excerpts, is_total_row,
                       fact_tables, fetch_document, industry_code, industry_name, load_document, report_rcept_no, segment_sales)
 from excerpt_check import excerpt_check
@@ -44,6 +44,7 @@ EXCERPT_MAX_CHARS = 6000
 GEMINI_MODEL = "gemini-3.8-flash"
 GEMINI_FALLBACK_MODEL = "gemini-3.7-flash"
 # Free tier, per key and model, from the 429 text of 11/16 (GenerateRequestsPerDayPerProjectPerModel-FreeTier).
+# GEMINI_DAILY_LIMIT in .env replaces it for a key with billing on.
 DAILY_LIMIT = 20
 # shortcut: the quota day starts at midnight US Pacific = 17:00 KST in winter; it is 16:00 KST from March to early November.
 QUOTA_DAY_START_HOUR = 17
@@ -909,9 +910,11 @@ def calls_since(dirs, since):
 def _check_budget(quota_dirs, qa_rounds):
     """Print what the record files say about today's quota; stop before any call when even a run
     with nothing to fix cannot finish on the main model."""
+    limit = int(get_key("GEMINI_DAILY_LIMIT") or DAILY_LIMIT)
+    print(f"📏 하루 한도 {limit}번")
     start = quota_day_start(datetime.now(KST))
     answered, failed, hit = calls_since(quota_dirs, start)
-    left = 0 if hit else max(0, DAILY_LIMIT - answered[GEMINI_MODEL] - failed[GEMINI_MODEL])
+    left = 0 if hit else max(0, limit - answered[GEMINI_MODEL] - failed[GEMINI_MODEL])
     print(f"📊 오늘 한도 구간({start:%m/%d %H:%M}~) 기록 파일 기준 보낸 요청: "
           + (", ".join(f"{m} {answered[m] + failed[m]}번(답 받음 {answered[m]}, 실패 {failed[m]})"
                        for m in sorted({*answered, *failed}, key=str)) or "없음"))
@@ -919,7 +922,7 @@ def _check_budget(quota_dirs, qa_rounds):
     if hit:
         print(f"   기본 모델은 이번 구간에 이미 하루 한도 오류(429)가 기록돼 있어요. 남은 횟수 0번으로 봐요")
     else:
-        print(f"   기본 모델 남은 횟수: 많아야 {left}번 / 하루 {DAILY_LIMIT}번 "
+        print(f"   기본 모델 남은 횟수: 많아야 {left}번 / 하루 {limit}번 "
               "(기록을 덮어썼거나 다른 곳에서 부른 호출은 못 세서 실제로는 더 적을 수 있어요)")
     print(f"📞 이번 실행의 Gemini 호출: 문제가 없으면 {min_calls(qa_rounds)}번, 최대 {max_calls(qa_rounds)}번 "
           f"(품질 점검 {qa_rounds}바퀴 기준, 저장된 답을 다시 쓰면 그만큼 줄어요)")
