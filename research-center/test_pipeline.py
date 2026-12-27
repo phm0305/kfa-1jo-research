@@ -8,6 +8,7 @@ import dataclasses
 import json
 import re
 import shutil
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -406,11 +407,30 @@ def test_a_fragment_is_taken_only_from_the_runners_and_borrowed_folders_and_the_
     assert set(shown) == {"industry", "company"} and shown["company"]["html"] == '<div data-panel="company"></script></div>'
 
 
+def test_every_way_the_parts_group_citations_becomes_one_bracket_without_a_cell_separator():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node가 없어서 화면 스크립트는 확인하지 않아요")
+    script = TEMPLATE.read_text(encoding="utf-8")
+    script = script[script.index("  const CITE_SOURCE ="):script.index("  const footnotes = [];")]
+    share, price = "005930|시장점유율(DRAM)|연결|2025-12-31", "005930|종가|해당 없음|2026-12-23"
+    data = {"cite_sources": [{"cite": share, "source": "S4"}, {"cite": price, "source": "S7"}],
+            "sources": [{"name": "DART 사업보고서 원문: II. 사업의 내용"}, {"name": "주식시세정보 API (공공데이터포털)"}]}
+    doc, api = f"{share}|DART 사업보고서 원문: II. 사업의 내용", f"{price}|주식시세정보 API (공공데이터포털)"
+    cases = {f"a [{doc} ; {doc}] | b": "a [S4] | b", f"34.0%({doc} [S4])로": "34.0%[S4]로", f"x [S7, {api}]에서": "x [S7]에서",
+             "37.91%(M20 [S4])에": "37.91%[M20, S4]에", "([S4, E2; S4, E3])": "[S4, E2, E3]", f"[S3, rid: {share}]": "[S3, S4]",
+             "(비중 56.3% [S4, E2])": "(비중 56.3% [S4, E2])", f"[{share}] | 19.2%": "[S4] | 19.2%", "[본문] 회사(DS 부문)": "[본문] 회사(DS 부문)"}
+    code = f"const data = {json.dumps(data)};{script}console.log(JSON.stringify({json.dumps(list(cases))}.map(tidyCites)))"
+    got = subprocess.run([node, "-"], input=code.encode("utf-8"), capture_output=True, check=True).stdout.decode("utf-8")
+    assert json.loads(got) == list(cases.values())
+
+
 def test_a_redraw_writes_a_preview_with_the_reports_json_and_the_fragments_and_leaves_the_report(tmp_path, monkeypatch):
     import web_report as w
     monkeypatch.setattr(e, "_call_gemini", lambda *args: (_ for _ in ()).throw(AssertionError("Gemini called")))
     data = page_data(TEMPLATE.read_text(encoding="utf-8"))
     path = w.write_html(data, tmp_path / "report.html")
+    path.write_text(w._fill_block(path.read_text(encoding="utf-8"), "verifier-data", {"오류": "x"}), encoding="utf-8")
     before = path.read_bytes()
     fragment = tmp_path / "section.html"
     fragment.write_text('<div data-panel="industry"></div>', encoding="utf-8")
@@ -419,6 +439,7 @@ def test_a_redraw_writes_a_preview_with_the_reports_json_and_the_fragments_and_l
 
     html = preview.read_text(encoding="utf-8")
     assert preview == tmp_path / "preview.html" and path.read_bytes() == before
+    assert json.loads(w.VERIFIER_BLOCK.search(html)[1]) == {"오류": "x"}
     assert page_data(html) == data and '\\"industry\\"' in html.split('id="report-fragments">')[1]
 
 

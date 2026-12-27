@@ -24,6 +24,7 @@ PANEL_PAGES = {"industry": 2, "company": 3, "valuation": 4}
 # dated by the close.
 MARKET_METRICS = ("EPS", "BPS", "시가총액", "PER", "PBR")
 SEVERITY = {"pass": 0, "hold": 1, "reject": 2}
+VERIFIER_BLOCK = re.compile(r'<script type="application/json" id="verifier-data">(.*?)</script>', re.S)
 DATA_BLOCK = re.compile(r'(<script type="application/json" id="report-data">)(.*?)(</script>)', re.S)
 CITATION = re.compile(r"(?<![A-Za-z0-9])[ME]\d+(?!\d)|\d{6}\|[^|\]\n]+\|[^|\]\n]+\|\d{4}-\d{2}-\d{2}")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
@@ -229,7 +230,11 @@ def redraw(path, fragments=None):
     """preview.html next to a report.html, drawn with today's template and fragments from the JSON the report
     carries: no Gemini, DART or price call, so its numbers stay those of its run, and the report is left as it was."""
     path = Path(path)
-    found = DATA_BLOCK.search(path.read_text(encoding="utf-8"))
+    html = path.read_text(encoding="utf-8")
+    found, verdict = DATA_BLOCK.search(html), VERIFIER_BLOCK.search(html)
     if not found:
         raise ValueError(f"{path.as_posix()}에 report-data 블록이 없어요")
-    return write_html(json.loads(found[2]), path.with_name("preview.html"), fragments)
+    preview = write_html(json.loads(found[2]), path.with_name("preview.html"), fragments)
+    if verdict:
+        preview.write_text(_fill_block(preview.read_text(encoding="utf-8"), "verifier-data", json.loads(verdict[1])), encoding="utf-8")
+    return preview

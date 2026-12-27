@@ -153,7 +153,7 @@ body.landing .workspace { opacity: 0; transform: translateY(24px); pointer-event
 .key .why { font-size: 13px; color: var(--muted); }
 .star-tag { font-size: 11px; color: var(--accent); border: 1px solid rgba(138, 180, 255, 0.5); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 
-.chart { width: 100%; height: auto; display: block; }
+.chart { width: 100%; height: auto; display: block; overflow: visible; }
 .chart text { fill: var(--muted); font-family: var(--font-num); font-size: 11px; }
 .notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .notes li { padding: 12px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.2); border: 1px solid var(--line); }
@@ -512,31 +512,45 @@ null
   }).join("");
   // Report text keeps its citations (the number check reads them); the page hides them and puts one footnote per card.
   const CITE_SOURCE = Object.fromEntries((data.cite_sources || []).map((c) => [c.cite, c.source]));
-  const RID = /\d{6}\|[^|\]]+\|[^|\]]+\|\d{4}-\d{2}-\d{2}(?:\|[^\],]+)?/g;
+  // A row id ends with its source name; a name may hold commas or parentheses, so the run's own names are tried first.
+  const SOURCE_NAMES = [...new Set(data.sources.map((s) => s.name))].sort((a, b) => b.length - a.length)
+    .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const RID = new RegExp(`(?:\\brid\\s*:\\s*)?(\\d{6}\\|[^|\\]\\n]+\\|[^|\\]\\n]+\\|\\d{4}-\\d{2}-\\d{2})(?:\\|(?:${SOURCE_NAMES || "(?!)"}|(?=\\S)[^\\],;()\\[\\n|]+))?`, "g");
+  // Writes every citation group as [S4, E2]: row ids become their S#, and ";", parentheses and nesting go.
+  // Runs before a fragment cuts a line into table cells at "|", because row ids contain "|" too.
+  const tidyCites = (text) => {
+    const item = "(?:[SEM]\\d+|\u0001[^\u0001\u0002]*\u0002)", gap = "[\\s,;·]*";
+    const group = new RegExp(`\\[${gap}${item}(?:${gap}${item})*${gap}\\]|\\(${gap}${item}(?:${gap}${item})*${gap}\\)`, "g");
+    let out = String(text).replace(RID, (whole, key) => CITE_SOURCE[key] ? `\u0001${CITE_SOURCE[key]}\u0002` : whole), before;
+    do {
+      before = out;
+      out = out.replace(group, (g) => `\u0001${[...new Set(g.match(/[SEM]\d+/g))].join(", ")}\u0002`);
+    } while (out !== before);
+    return out.replace(/\u0001([^\u0002]*)\u0002/g, "[$1]");
+  };
   const footnotes = [];
   const usedAt = {};
   const circled = (n) => n <= 20 ? String.fromCodePoint(0x2460 + n - 1) : n <= 35 ? String.fromCodePoint(0x3251 + n - 21)
     : n <= 50 ? String.fromCodePoint(0x32b1 + n - 36) : `(${n})`;
+  // The verification tabs name the evidence itself: "매출액(연간) 2025-12-31 (S3)" instead of the raw row id.
+  const nameRids = (text) => String(text).replace(RID, (whole, key) => {
+    const [, item, , date] = key.split("|");
+    return `${item} ${date}${CITE_SOURCE[key] ? ` (${CITE_SOURCE[key]})` : ""}`;
+  });
   const strip = (text) => {
     const used = new Set();
     const add = (tok) => {
-      tok = tok.trim();
-      const id = /^[SE]\d+$/.test(tok) ? tok : CITE_SOURCE[tok.split("|").slice(0, 4).join("|")];
+      const id = /^[SE]\d+$/.test(tok) ? tok : CITE_SOURCE[tok];
       if (id) used.add(id);
     };
     const drop = (whole, inner) => {
-      const rids = [];
-      // The parts sometimes label a row id "rid: 004370|..." (Nongshim 2025: company 8 times, center twice).
-      const items = inner.replace(/\brid\s*:\s*/g, "").replace(RID, (r) => { rids.push(r); return "\u0000"; })
-        .split(",").map((s) => s.trim());
-      if (!items.every((s) => s === "\u0000" || /^[SEM]\d+$/.test(s))) return whole;
-      items.forEach((s) => { if (s !== "\u0000") add(s); });
-      rids.forEach(add);
+      const items = inner.split(",").map((s) => s.trim());
+      if (!items.every((s) => /^[SEM]\d+$/.test(s))) return whole;
+      items.forEach(add);
       return "";
     };
-    const out = String(text)
+    const out = tidyCites(text)
       .replace(/[ \t]*\[([^\]\n]*)\]/g, drop)
-      .replace(/[ \t]*\(((?:\s*M\d+\s*,?)+)\)/g, drop)
       .replace(/\(\s*\)/g, "")
       .replace(/[ \t]+([.,!?;:)])/g, "$1")
       .replace(/\([ \t]+/g, "(")
@@ -575,6 +589,18 @@ null
   const FRAGMENTS = JSON.parse($("report-fragments").textContent);
   // Public contract of fragments (docs/section-guide.md): add new tools, never change these.
   const ui = { card, esc, fmt, won, srcTag, drawLine };
+  // The parts' own writing, as fragments read it; every other field, and the JSON shown under 출처, stays as the run wrote it.
+  const tidyAll = (v) => typeof v === "string" ? tidyCites(v) : Array.isArray(v) ? v.map(tidyAll)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v;
+  const fragmentData = () => ({ ...data, ...("pages" in data ? { pages: tidyAll(data.pages) } : {}),
+    summary: { ...data.summary, one_line: tidyCites(data.summary.one_line) },
+    industry: { ...data.industry, notes: tidyAll(data.industry.notes) },
+    company: { ...data.company, drivers: tidyAll(data.company.drivers) },
+    valuation: { ...data.valuation, conclusion: tidyCites(data.valuation.conclusion) },
+    conclusion: tidyAll(data.conclusion) });
+  // key_metrics.why may be a line of a part's table ("- 지표 | 값 | 해석"); the card already shows the first two cells.
+  const plain = (s) => strip(s).text.replace(/\*\*/g, "");
+  const whyText = (s) => plain(s).replace(/^-\s+/, "").split(" | ").pop();
   // blank_reasons of an older report.html is missing, so its blanks show without a reason.
   const BLANKS = data.blank_reasons || [];
   const blankWhy = (key) => {
@@ -641,7 +667,7 @@ null
       const marks = [footnotes.length, Object.fromEntries(Object.entries(usedAt).map(([k, v]) => [k, v.length]))];
       try {
         const code = [...block.querySelectorAll("script")].map((el) => { el.remove(); return el.textContent; }).join("\n");
-        new Function("data", "root", "ui", code)(strict(data, "data"), block, ui);
+        new Function("data", "root", "ui", code)(strict(fragmentData(), "data"), block, ui);
         if (id === "valuation") markBlanks(block);
         section.replaceChildren(...block.childNodes);
         if (id === "company") listBlanks(section);
@@ -663,8 +689,9 @@ null
     block.querySelectorAll("#val-market tbody tr").forEach((tr, i) => {
       if (i === 0) return;
       const m = market.find((x) => x.label === tr.cells[0].textContent.split(" (")[0]);
-      if (m && !missing(m.value)) return;
-      tr.cells[1].innerHTML = NEED + ((m && blankWhy(m.id)) || '<span class="small muted" style="display:block">엔진이 계산한 값이 없음</span>');
+      const name = tr.cells[0].textContent.split(" (")[0];
+      if ((m && !missing(m.value)) || data.key_metrics.some((k) => k.label.split(" (")[0] === name && !missing(k.value))) return;
+      tr.cells[1].innerHTML = NEED + ((m && blankWhy(m.id)) || '<span class="small muted" style="display:block">이 결과의 화면 데이터에 값이 실리지 않음</span>');
       tr.cells[2].textContent = "";
     });
     const used = new Set([...block.querySelectorAll("#val-market sup")].map((el) => el.textContent));
@@ -700,7 +727,7 @@ null
       <div class="key${k.star ? " star" : ""}">
         <div class="label"><span>${esc(k.label)}${srcTag(k.source)}</span>${k.star ? '<span class="star-tag">판단 핵심</span>' : ""}</div>
         <div class="value num">${missing(k.value) ? NEED : fmt(k.value) + esc(k.unit)}</div>
-        <div class="why">${missing(k.value) ? blankWhy((k.label.match(/\((M\d+)\)/) || [])[1]) : esc(k.why)}</div>
+        <div class="why">${missing(k.value) ? blankWhy((k.label.match(/\((M\d+)\)/) || [])[1]) : esc(whyText(k.why))}</div>
       </div>`).join("");
   }
 
@@ -782,10 +809,10 @@ null
     $("verify-table").innerHTML = rows.map(({ c, i }) => `
       <tr>
         <td class="nowrap muted num">${i + 1}</td>
-        <td>${esc(strip(c.claim).text)}${srcTag(c.source)}</td>
+        <td>${esc(plain(c.claim))}${srcTag(c.source)}</td>
         <td class="nowrap">${esc(c.part)}</td>
         <td class="nowrap"><span class="status ${c.status}">${statusText[c.status]}</span></td>
-        <td>${esc(c.note)}</td>
+        <td>${esc(nameRids(c.note))}</td>
         <td>${c.returned_to ? esc(c.returned_to) : '<span class="muted">해당 없음</span>'}</td>
       </tr>`).join("");
   }
@@ -876,11 +903,11 @@ null
       }).join("") + `</tbody></table></div>` +
       `<div class="table-wrap"><table class="verify tribunal"><colgroup><col style="width:11%"><col style="width:35%"><col style="width:11%">` +
       `<col style="width:10%"><col style="width:33%"></colgroup><thead><tr><th>파트</th><th>주장</th><th>근거</th><th>판정</th><th>이의</th></tr></thead><tbody>` +
-      claims.map((c) => `<tr><td class="nowrap">${esc(c.part)}</td><td><span class="muted num">${esc(c.claim_id)}</span> ${esc(strip(c["문장"]).text)}</td>` +
+      claims.map((c) => `<tr><td class="nowrap">${esc(c.part)}</td><td><span class="muted num">${esc(c.claim_id)}</span> ${esc(plain(c["문장"]))}</td>` +
         `<td class="nowrap">${esc(c["근거 대조"] || "")}${c["근거 id 빈칸"] ? `<span class="small muted" style="display:block">id 빈칸 ${c["근거 id 빈칸"]}</span>` : ""}</td>` +
         `<td class="nowrap">${verdict(c["판정"])}</td><td>${c["이의"].map((o) =>
-          `<div>${verdict(o["판정"])} ${o["투자의견 겨냥"] ? '<span class="pill hold">투자의견 겨냥</span> ' : ""}${esc(o["이의"])}` +
-          (o["반박 근거 rid"].length ? `<span class="small muted" style="display:block">반박 근거: ${o["반박 근거 rid"].map(esc).join(", ")}</span>` : "") + `</div>`).join("")
+          `<div>${verdict(o["판정"])} ${o["투자의견 겨냥"] ? '<span class="pill hold">투자의견 겨냥</span> ' : ""}${esc(nameRids(o["이의"]))}` +
+          (o["반박 근거 rid"].length ? `<span class="small muted" style="display:block">반박 근거: ${o["반박 근거 rid"].map((r) => esc(nameRids(r))).join(", ")}</span>` : "") + `</div>`).join("")
           || '<span class="muted">없음</span>'}</td></tr>`).join("") + `</tbody></table></div>`;
   }
 
