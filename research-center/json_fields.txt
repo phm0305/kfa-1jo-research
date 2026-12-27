@@ -73,6 +73,10 @@ verification.claims[].status
 verification.claims[].note
 verification.claims[].source
 verification.claims[].returned_to
+blank_reasons
+blank_reasons[].cell
+blank_reasons[].id
+blank_reasons[].reason
 cite_sources
 cite_sources[].cite
 cite_sources[].source

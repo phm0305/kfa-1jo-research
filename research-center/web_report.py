@@ -102,6 +102,28 @@ def _market(metrics):
             "notes": {"market": " / ".join(f"{m['지표']} = {m['계산식']}" + (f" ({m['이유']})" if m["이유"] else "") for m in rows)}}
 
 
+def _blank_reasons(bundle, rows, price):
+    """[{cell, id, reason}] for every cell the page shows as 확인 필요: the page prints the reason, never a number
+    found in the text. id is the metric's M#, or "" for a cell that is not a metric."""
+    year, out = bundle.year, []
+    no_price = bundle.price_error or bundle.price_stale or "확인된 종가가 묶음에 없음"
+    if price is None:
+        out.append({"cell": "현재가", "id": "", "reason": no_price})
+    out += [{"cell": "투자의견", "id": "", "reason": "목표가와 비교 기준(기준금리, 주식시장 장기 수익률)이 엔진에 없어 정하지 않음"},
+            {"cell": "목표가", "id": "", "reason": "센터장이 정한 목표 배수로 계산하는 단계가 엔진에 아직 없음"},
+            {"cell": "상승 여력", "id": "", "reason": "목표가가 없어 계산하지 않음"}]
+    metrics = bundle.metrics
+    out += [{"cell": f"{m['지표']} {m['기준일'][:4]}년", "id": m["metric_id"], "reason": m["이유"] or "이유 기록 없음"}
+            for _, m in metrics.iterrows() if is_blank(m["값"]) and m["기준일"][:4] >= str(year - 1)]
+    # A metric with only this year's value has an empty last-year cell in the page 3 table.
+    dated = metrics["기준일"].str[:4]
+    out += [{"cell": f"{name} {year - 1}년", "id": "", "reason": f"엔진이 {year - 1}년 값은 계산하지 않음"}
+            for name in metrics.loc[dated == str(year), "지표"].drop_duplicates()
+            if not ((metrics["지표"] == name) & (dated == str(year - 1))).any()]
+    return out + [{"cell": f"{r['item']} {y}년", "id": "", "reason": "묶음에 이 해의 값이 없음"}
+                  for r in rows if r["kind"] == "amount" for y, v in ((year - 1, r["prev"]), (year, r["curr"])) if v is None]
+
+
 def report_data(bundle, pages, checked):
     """The template's JSON. pages: {page number: {subheading: text}} as the run left them; checked: the engine's
     claim check plus the columns 파트 (the writing part's name) and 발췌 대조 (excerpt_check result)."""
@@ -169,6 +191,7 @@ def report_data(bundle, pages, checked):
         "valuation": {"method": NEED, "method_reason": "", "bps": _metric_value(metrics, "BPS"), "multiples": [],
                       "target_multiple": None, "conclusion": _text(pages.get(PANEL_PAGES["valuation"], {})) or NEED,
                       "details": _market(metrics)},
+        "blank_reasons": _blank_reasons(bundle, rows, price),
         "conclusion": {"points": points or [{"text": NEED, "refs": []}]},
         # For section.html: every page's subheadings in the owning prompt's order, an unused slot kept with "".
         "pages": {str(p): {s: "" if _unused(t) else t for s, t in subs.items()} for p, subs in pages.items()},

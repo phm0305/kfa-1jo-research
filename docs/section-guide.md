@@ -64,7 +64,7 @@
 | `meta.as_of` | 재무 자료의 가장 최근 기준일 |
 | `meta.ksic` | 업종. `code`(DART 업종코드), `name`(한국표준산업분류 11차 업종명), `source`(업종명 출처 S#). 분류표에 없는 코드면 `name`이 null이에요 |
 | `meta.is_example`, `meta.currency` | 예시 데이터인지(실제 실행은 false), 통화(KRW) |
-| `summary.opinion` | 투자의견. 지금은 늘 "확인 필요" |
+| `summary.opinion` | 투자의견. 지금은 늘 "확인 필요"이고, 이유는 `blank_reasons`에 있어요 |
 | `summary.one_line` | 1쪽 본문의 첫 문단 |
 | `summary.current_price`, `summary.price_as_of`, `summary.price_source` | 현재가(원), 그 기준일, 출처 번호(S#) |
 | `summary.upside_note` | 주가 검증에 실패하면 "검증 실패", 아니면 null |
@@ -80,6 +80,7 @@
 | `valuation.bps`, `valuation.multiples[]`, `valuation.target_multiple` | BPS(원), 민감도 표의 배수 목록, 목표 배수 |
 | `valuation.conclusion` | 4쪽 글 전체 |
 | `valuation.details.market[]`, `valuation.details.notes.market` | 엔진이 계산한 EPS, BPS, 시가총액, PER, PBR(`label`, `value`, `unit`, `id` M#)과 그 계산식. 시가총액 단위는 원이고, 계산하지 못한 지표는 `value`가 null이에요 |
+| `blank_reasons[]` | 값이 빈 칸과 그 이유. `cell`(예: "목표가", "PER 2024년"), `id`(지표면 M#, 아니면 ""), `reason`. 12/27부터 나와요. 엔진 값이 없는 지표는 글에서 숫자를 찾아 채우지 말고 "확인 필요"와 이 이유를 보여 줘요 |
 | `conclusion.points[]` | 5쪽 투자포인트. 하나마다 `text`, `refs`(근거가 된 패널 이름 목록). 빈 칸과 "해당 없음" 칸은 이미 빠져 있어요 |
 | `pages["2"]` (1~5쪽 모두) | 그 쪽의 `{소제목: 글}`. 지시서 머리말의 소제목 순서 그대로예요. 비어 있거나 "해당 없음"으로 시작하는 칸도 소제목은 남고 글만 `""`이라서, 숨길지 보여 줄지 조각이 정해요. 쪽 번호는 `"2"`처럼 따옴표 안에 써요 |
 | `verification`, `cite_sources`, `sources` | 검증 기록지와 출처. 엔진 몫이라 읽기만 해요 |

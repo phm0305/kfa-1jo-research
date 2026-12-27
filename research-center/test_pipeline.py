@@ -4,6 +4,7 @@ Run from the repo root: py -B -m pytest research-center/test_pipeline.py -q
 (conftest.py at the repo root puts engine/ and research-center/ on sys.path)
 """
 
+import dataclasses
 import json
 import re
 import shutil
@@ -533,6 +534,34 @@ def test_overseas_share_adds_every_region_but_home_and_adjustments_and_is_blank_
     assert list(got["metric_id"]) == ["M15", "M16"]
     assert got.iloc[1]["값"] == 30 and got.iloc[1]["입력 rid"] == ["r미국", "r중국", "r지역합계"]
     assert pd.isna(got.iloc[0]["값"]) and got.iloc[0]["이유"] == "연결 영업부문 지역 표가 묶음에 없음"
+
+
+def test_export_share_adds_the_export_regions_of_the_standalone_table_and_names_its_basis():
+    rows = [("지역별 매출(내수, 국내)", 10), ("지역별 매출(수출, 미주)", 60), ("지역별 매출(수출, 중국)", 30), ("지역별 매출(계)", 100)]
+    seg = pd.DataFrame([{"rid": f"r{n}", "항목": name, "값": v, "기준일": "2025-12-31", "상태": "형식 통과", "기준": "별도",
+                         "source_id": "S4"} for n, (name, v) in enumerate(rows)])
+    good = p.export_share_metrics(seg, "005930", [2025], 12).iloc[0]
+    assert (good["값"], good["입력 rid"]) == (90, ["r1", "r2", "r3"]) and "별도 기준" in good["계산식"]
+    bad = p.export_share_metrics(seg.assign(상태=c.REVIEW), "005930", [2025], 12).iloc[0]
+    assert pd.isna(bad["값"]) and bad["이유"]
+
+
+def test_every_excerpt_gets_the_number_of_its_own_source_and_old_numbers_stay():
+    sources = pd.DataFrame([{"source_id": "S1", "출처": "a", "출처 URL": "u"}, {"source_id": "S2", "출처": p.DOC_SOURCE_BUSINESS, "출처 URL": "u"}])
+    found = [{"제목": t, "글": "", "출처": s, "출처 URL": "u", "잘린 글자 수": 0} for t, s in (("II-1", p.DOC_SOURCE_BUSINESS), ("note", "주석"), ("note2", "주석"))]
+    out, tagged = p.tag_excerpts(sources, found, 2025)
+    assert out["source_id"].tolist() == ["S1", "S2", "S3"] and out["출처"].iloc[2] == "주석"
+    assert [(e["id"], e["source_id"]) for e in tagged] == [("E1", "S2"), ("E2", "S3"), ("E3", "S3")]
+
+
+def test_a_blank_cell_carries_its_reason_and_never_a_value():
+    import web_report as w
+    domestic = sales_bundle([r for r in NONGSHIM_SALES if r[1] != "수출"])
+    blank = p.export_share_metrics(domestic.segments, "004370", [2025], 2)
+    data = w.report_data(dataclasses.replace(domestic, metrics=blank), {}, None)
+    reasons = {b["id"] or b["cell"]: b["reason"] for b in data["blank_reasons"]}
+    assert data["key_metrics"][0]["value"] is None and "수출 칸이 없음" in reasons["M2"]
+    assert all(reasons[cell] for cell in ("현재가", "투자의견", "목표가", "상승 여력"))
 
 
 def test_main_product_share_is_its_total_over_the_total_row_and_waits_for_a_main_product():

@@ -269,6 +269,7 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
           <div><div class="k">현재가</div><div class="num" id="side-now"></div><div class="small muted" id="side-now-meta"></div></div>
           <div><div class="k">목표가</div><div class="num" id="side-target"></div></div>
         </div>
+        <div id="opinion-why"></div>
       </div>
       <nav class="rail glass" id="rail" aria-label="파트"></nav>
     </aside>
@@ -282,8 +283,8 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
           <div class="one-line" id="one-line"></div>
           <div class="price-tiles">
             <div class="tile"><div class="k">현재가</div><div class="v num" id="price-now"></div><div class="small muted" id="price-now-meta"></div></div>
-            <div class="tile"><div class="k">목표가</div><div class="v num" id="price-target"></div></div>
-            <div class="tile"><div class="k">상승 여력</div><div class="v num" id="upside"></div></div>
+            <div class="tile"><div class="k">목표가</div><div class="v num" id="price-target"></div><div id="price-target-why"></div></div>
+            <div class="tile"><div class="k">상승 여력</div><div class="v num" id="upside"></div><div id="upside-why"></div></div>
           </div>
           <div class="panel-head"><h3>이 업종에서 먼저 볼 지표</h3><span class="small muted">테두리 강조 = 판단에 가장 크게 작용한 지표</span></div>
           <div class="key-grid" id="key-grid"></div>
@@ -470,6 +471,7 @@ pre { margin: 12px 0 0; padding: 14px; border-radius: 12px; background: rgba(0, 
       { "claim": "신규 고객사 수주로 하반기 매출이 늘어난다", "part": "결론", "status": "reject", "note": "출처가 블로그 1건뿐이고 공시·기사로 교차 확인되지 않아 리포트에서 제외.", "source": "S4", "returned_to": "센터장 (투자 포인트에서 삭제)" }
     ]
   },
+  "blank_reasons": [{ "cell": "수출 비중 2025년", "id": "M12", "reason": "매출 표에 수출 칸이 없음 (예시)" }],
   "cite_sources": [{ "cite": "M1", "source": "S1" }],
   "sources": [
     { "id": "S1", "name": "사업보고서 (DART, 예시)", "as_of": "2026-03-15" },
@@ -573,6 +575,12 @@ null
   const FRAGMENTS = JSON.parse($("report-fragments").textContent);
   // Public contract of fragments (docs/section-guide.md): add new tools, never change these.
   const ui = { card, esc, fmt, won, srcTag, drawLine };
+  // blank_reasons of an older report.html is missing, so its blanks show without a reason.
+  const BLANKS = data.blank_reasons || [];
+  const blankWhy = (key) => {
+    const hit = key && BLANKS.find((b) => b.cell === key || b.id === key);
+    return hit ? `<span class="small muted" style="display:block">${esc(hit.reason)}</span>` : "";
+  };
   // A fragment reading a field this run's JSON lacks (an older report.html) throws, so its panel falls back to the default.
   const strict = (obj, path) => (obj === null || typeof obj !== "object") ? obj : new Proxy(obj, {
     get(target, key, receiver) {
@@ -598,6 +606,7 @@ null
     const op = $("opinion");
     op.textContent = s.opinion + (m.is_example ? " (예시)" : "");
     op.classList.add(s.opinion === "매수" ? "up" : s.opinion === "매도" ? "down" : "hold");
+    $("opinion-why").innerHTML = s.opinion === NEED && blankWhy("투자의견") ? `<div class="small" style="margin-top:8px">투자의견 ${NEED}</div>${blankWhy("투자의견")}` : "";
     $("side-now").textContent = won(s.current_price);
     $("side-now-meta").innerHTML = priceMeta;
     $("side-target").textContent = won(target);
@@ -633,7 +642,9 @@ null
       try {
         const code = [...block.querySelectorAll("script")].map((el) => { el.remove(); return el.textContent; }).join("\n");
         new Function("data", "root", "ui", code)(strict(data, "data"), block, ui);
+        if (id === "valuation") markBlanks(block);
         section.replaceChildren(...block.childNodes);
+        if (id === "company") listBlanks(section);
         used = frag.file;
       } catch (err) {
         footnotes.length = marks[0];
@@ -645,10 +656,41 @@ null
     section.insertAdjacentHTML("beforeend", `<p class="small muted" style="margin:0">화면: ${esc(used)}</p>`);
   }
 
+  // members/valuation/section.html falls back to a number found in the page 4 text when an engine metric is blank.
+  // The engine's value is the only one shown here, so such a row becomes 확인 필요 with the engine's reason.
+  function markBlanks(block) {
+    const market = (data.valuation.details || {}).market || [];
+    block.querySelectorAll("#val-market tbody tr").forEach((tr, i) => {
+      if (i === 0) return;
+      const m = market.find((x) => x.label === tr.cells[0].textContent.split(" (")[0]);
+      if (m && !missing(m.value)) return;
+      tr.cells[1].innerHTML = NEED + ((m && blankWhy(m.id)) || '<span class="small muted" style="display:block">엔진이 계산한 값이 없음</span>');
+      tr.cells[2].textContent = "";
+    });
+    const used = new Set([...block.querySelectorAll("#val-market sup")].map((el) => el.textContent));
+    block.querySelectorAll("#val-market-notes p").forEach((p) => {
+      p.innerHTML = p.innerHTML.split("<br>").filter((line) => {
+        const n = line.match(/^<sup>(\d+)<\/sup>/);
+        return !n || used.has(n[1]);
+      }).join("<br>");
+    });
+    block.querySelectorAll("span.muted").forEach((el) => { if (el.textContent === "n/a") el.textContent = NEED; });
+  }
+
+  function listBlanks(section) {
+    const byReason = new Map();
+    BLANKS.filter((b) => / \d{4}년$/.test(b.cell)).forEach((b) => byReason.set(b.reason, [...(byReason.get(b.reason) || []), b.cell]));
+    if (!byReason.size) return;
+    section.insertAdjacentHTML("beforeend", `<div class="small muted">표의 — 칸은 ${NEED}예요.` +
+      [...byReason].map(([reason, cells]) => `<br>${esc(cells.join(", "))}: ${esc(reason)}`).join("") + "</div>");
+  }
+
   function drawSummary() {
     const s = data.summary;
     const upside = missing(target) || missing(s.current_price) ? null : target / s.current_price - 1;
-    $("price-now-meta").innerHTML = priceMeta;
+    $("price-now-meta").innerHTML = priceMeta || blankWhy("현재가");
+    $("price-target-why").innerHTML = missing(target) ? blankWhy("목표가") : "";
+    $("upside-why").innerHTML = missing(upside) ? blankWhy("상승 여력") : "";
     $("one-line").innerHTML = card(s.one_line, "1쪽 요약");
     $("as-of").textContent = `기준일 ${data.meta.as_of}`;
     $("price-now").textContent = won(s.current_price);
@@ -658,7 +700,7 @@ null
       <div class="key${k.star ? " star" : ""}">
         <div class="label"><span>${esc(k.label)}${srcTag(k.source)}</span>${k.star ? '<span class="star-tag">판단 핵심</span>' : ""}</div>
         <div class="value num">${missing(k.value) ? NEED : fmt(k.value) + esc(k.unit)}</div>
-        <div class="why">${esc(k.why)}</div>
+        <div class="why">${missing(k.value) ? blankWhy((k.label.match(/\((M\d+)\)/) || [])[1]) : esc(k.why)}</div>
       </div>`).join("");
   }
 
