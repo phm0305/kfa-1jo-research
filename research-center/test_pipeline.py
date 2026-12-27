@@ -229,7 +229,8 @@ def failing_client(monkeypatch, outcomes):
     def send(self, *, model, contents, config):
         outcome = next(outcomes)
         if isinstance(outcome, str):
-            return SimpleNamespace(text=outcome)
+            return SimpleNamespace(text=outcome, model_version=f"{model}-served", usage_metadata=SimpleNamespace(
+                prompt_token_count=100, cached_content_token_count=None, candidates_token_count=20, thoughts_token_count=30))
         raise errors.APIError(outcome[0], {"error": {"code": outcome[0], "message": outcome[1], "status": "X"}})
 
     monkeypatch.setattr(models.Models, "generate_content", send)
@@ -251,6 +252,9 @@ def test_failed_requests_are_logged_as_they_happen_and_counted_once(tmp_path, mo
         [("industry_r0", 503, p.GEMINI_MODEL)] * 4 + [("industry_r0", 503, p.GEMINI_FALLBACK_MODEL),
                                                       ("company_r0", 503, p.GEMINI_MODEL)]
     assert len(log[0]["원문"]) == 200 and log[0]["원문"].startswith("503 ")
+    used = [json.loads(x) for x in (tmp_path / "run" / p.USAGE_LOG).read_text(encoding="utf-8").splitlines()]
+    assert [(x["단계"], x["요청 모델"], x["답한 모델"], x["입력 토큰"], x["출력 토큰"], x["생각 토큰"]) for x in used] == \
+        [("company_r0", p.GEMINI_MODEL, f"{p.GEMINI_MODEL}-served", 100, 20, 30)]
     # company's failure is in its record too, and a later folder holds a copy of that record
     shutil.copytree(tmp_path / "run", tmp_path / "later", ignore=shutil.ignore_patterns(p.FAILURE_LOG))
     assert p.calls_since([tmp_path], LONG_AGO) == ({p.GEMINI_MODEL: 1}, {p.GEMINI_MODEL: 5, p.GEMINI_FALLBACK_MODEL: 1}, False)

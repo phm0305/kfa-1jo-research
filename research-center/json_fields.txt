@@ -51,6 +51,10 @@ valuation.bps
 valuation.multiples
 valuation.target_multiple
 valuation.conclusion
+valuation.details
+valuation.details.market
+valuation.details.notes
+valuation.details.notes.market
 conclusion
 conclusion.points
 conclusion.points[].text

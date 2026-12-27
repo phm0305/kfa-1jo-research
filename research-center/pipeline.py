@@ -15,6 +15,7 @@ import hashlib
 import json
 import re
 import shutil
+import threading
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -42,7 +43,7 @@ EXCERPT_SECTIONS = (1, 2, 3, 7)
 # shortcut: temporary cap (11/15 decision); Nongshim's section 7 is 18,504 chars, revisit once part prompts exist.
 EXCERPT_MAX_CHARS = 6000
 GEMINI_MODEL = "gemini-3.8-flash"
-GEMINI_FALLBACK_MODEL = "gemini-3.7-flash"
+GEMINI_FALLBACK_MODEL = "gemini-helium"
 # Free tier, per key and model, from the 429 text of 11/16 (GenerateRequestsPerDayPerProjectPerModel-FreeTier).
 # GEMINI_DAILY_LIMIT in .env replaces it for a key with billing on.
 DAILY_LIMIT = 20
@@ -51,6 +52,8 @@ QUOTA_DAY_START_HOUR = 17
 # One JSON line per failed request, written the moment it fails, so stopping a run halfway loses none.
 FAILURE_LOG = "실패_요청.jsonl"
 FAILURE_TEXT_CHARS = 200
+# One JSON line per answered request; the verifier's requests go to the same file (verify.py).
+USAGE_LOG = "토큰_기록.jsonl"
 PART_NAMES = ("industry", "company", "valuation")
 # Each member's latest prompt (and section.html) in members/<part>/ comes first; the top-level prompts/ is the fallback.
 # The web app and the notebook both pass this list, so every part runs with its member's prompt on GitHub.
@@ -761,6 +764,34 @@ def _failures_logged(path, stage, prompt):
         models.Models.generate_content = send
 
 
+@contextmanager
+def usage_logged(path, stage):
+    """Append the token counts and the answering model of every answered Gemini request made inside the block to path.
+    The answering model is Google's own field: a retired name is answered by its replacement (3.5-flash by 3.6-flash)."""
+    from google.genai import models
+    send, lock = models.Models.generate_content, threading.Lock()
+
+    def logged(self, *args, **kwargs):
+        answer = send(self, *args, **kwargs)
+        usage = getattr(answer, "usage_metadata", None)
+        entry = {"호출 시각": now_kst(), "단계": stage, "요청 모델": kwargs["model"],
+                 "답한 모델": getattr(answer, "model_version", None),
+                 "입력 토큰": getattr(usage, "prompt_token_count", None),
+                 "캐시된 입력 토큰": getattr(usage, "cached_content_token_count", None),
+                 "출력 토큰": getattr(usage, "candidates_token_count", None),
+                 "생각 토큰": getattr(usage, "thoughts_token_count", None)}
+        with lock, path.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return answer
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    models.Models.generate_content = logged
+    try:
+        yield
+    finally:
+        models.Models.generate_content = send
+
+
 class _Caller:
     """ask_claims plus bookkeeping: counts real Gemini calls, and in a later QA round reuses the
     previous round's file when the question is unchanged, so an untouched part is never asked twice."""
@@ -779,7 +810,7 @@ class _Caller:
         path = self.run_dir / f"{stage}_r{rnd}.json"
         record = path.with_name(f"{path.stem}_기록.json")
         before = record.stat().st_mtime_ns if record.exists() else None
-        with _failures_logged(self.run_dir / FAILURE_LOG, path.stem, prompt):
+        with _failures_logged(self.run_dir / FAILURE_LOG, path.stem, prompt), usage_logged(self.run_dir / USAGE_LOG, path.stem):
             ask_claims(prompt, self.api_key, path, GEMINI_MODEL, GEMINI_FALLBACK_MODEL)
         called = before != record.stat().st_mtime_ns
         self.calls += called

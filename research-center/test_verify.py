@@ -5,6 +5,7 @@ Run from the repo root: py -B -m pytest research-center/test_verify.py -q
 
 import json
 import sys
+from types import SimpleNamespace
 
 import verify as v
 
@@ -149,3 +150,20 @@ def test_saved_verifier_answers_are_kept_only_for_the_same_report_and_model(tmp_
     (run_dir / "claims.json").write_text(json.dumps(claims, ensure_ascii=False), encoding="utf-8")
     v.verify(run_dir, mock=False)
     assert not steps.exists()
+
+
+def test_the_verifiers_answered_requests_leave_their_tokens_in_the_run_folder(tmp_path, monkeypatch):
+    import tribunal.runner
+    from google.genai import models
+    run_dir = run_folder(tmp_path)
+    answer = SimpleNamespace(text="{}", model_version="gemini-3.6-flash", usage_metadata=SimpleNamespace(
+        prompt_token_count=100, cached_content_token_count=40, candidates_token_count=20, thoughts_token_count=30))
+    monkeypatch.setattr(models.Models, "generate_content", lambda self, *, model, contents, config: answer)
+    monkeypatch.setattr(tribunal.runner, "run", lambda *args, **kwargs: models.Models.generate_content(
+        None, model="gemini-3.5-flash", contents="", config=None))
+    monkeypatch.setattr(v, "summary_by_part", lambda run_dir, model: None)
+
+    v.verify(run_dir, mock=False)
+    used = [json.loads(x) for x in (run_dir / v.USAGE_LOG).read_text(encoding="utf-8").splitlines()]
+    assert [(x["단계"], x["요청 모델"], x["답한 모델"], x["캐시된 입력 토큰"]) for x in used] == \
+        [("검증기", "gemini-3.5-flash", "gemini-3.6-flash", 40)]

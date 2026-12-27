@@ -20,6 +20,9 @@ from pipeline import _eok, all_rows, business_products, ksic_source, main_produc
 TEMPLATE = Path(__file__).resolve().parent / "web" / "template.html"
 NEED = "확인 필요"
 PANEL_PAGES = {"industry": 2, "company": 3, "valuation": 4}
+# Shown on page 4 as the engine computed them; key_metrics carries only the fiscal year, and the price-based three are
+# dated by the close.
+MARKET_METRICS = ("EPS", "BPS", "시가총액", "PER", "PBR")
 SEVERITY = {"pass": 0, "hold": 1, "reject": 2}
 DATA_BLOCK = re.compile(r'(<script type="application/json" id="report-data">)(.*?)(</script>)', re.S)
 CITATION = re.compile(r"(?<![A-Za-z0-9])[ME]\d+(?!\d)|\d{6}\|[^|\]\n]+\|[^|\]\n]+\|\d{4}-\d{2}-\d{2}")
@@ -92,6 +95,13 @@ def _metric_value(metrics, name):
     return None if hit.empty or is_blank(hit["값"].iloc[0]) else float(hit["값"].iloc[0])
 
 
+def _market(metrics):
+    """valuation.details for section.html: the market metrics and, as the table's footnote, how each was computed."""
+    rows = [m for _, m in metrics[metrics["지표"].isin(MARKET_METRICS)].iterrows()]
+    return {"market": [{"label": m["지표"], "value": _number(m["값"], 2), "unit": m["단위"], "id": m["metric_id"]} for m in rows],
+            "notes": {"market": " / ".join(f"{m['지표']} = {m['계산식']}" + (f" ({m['이유']})" if m["이유"] else "") for m in rows)}}
+
+
 def report_data(bundle, pages, checked):
     """The template's JSON. pages: {page number: {subheading: text}} as the run left them; checked: the engine's
     claim check plus the columns 파트 (the writing part's name) and 발췌 대조 (excerpt_check result)."""
@@ -157,7 +167,8 @@ def report_data(bundle, pages, checked):
         "company": {"unit": "단위: 억 원 (연결 재무제표 기준), 비율: %",
                     "periods": [str(year - 1), str(year)], "rows": rows, "drivers": notes(PANEL_PAGES["company"])},
         "valuation": {"method": NEED, "method_reason": "", "bps": _metric_value(metrics, "BPS"), "multiples": [],
-                      "target_multiple": None, "conclusion": _text(pages.get(PANEL_PAGES["valuation"], {})) or NEED},
+                      "target_multiple": None, "conclusion": _text(pages.get(PANEL_PAGES["valuation"], {})) or NEED,
+                      "details": _market(metrics)},
         "conclusion": {"points": points or [{"text": NEED, "refs": []}]},
         # For section.html: every page's subheadings in the owning prompt's order, an unused slot kept with "".
         "pages": {str(p): {s: "" if _unused(t) else t for s, t in subs.items()} for p, subs in pages.items()},

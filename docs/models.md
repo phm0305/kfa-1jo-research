@@ -7,11 +7,12 @@
 | 무엇 | 지금 값 | 바꾸는 곳 |
 |---|---|---|
 | 엔진 기본 모델 | `gemini-3.8-flash` | `research-center/pipeline.py`의 `GEMINI_MODEL` |
-| 엔진 예비 모델 | `gemini-3.7-flash` | `research-center/pipeline.py`의 `GEMINI_FALLBACK_MODEL` |
+| 엔진 예비 모델 | `gemini-helium` | `research-center/pipeline.py`의 `GEMINI_FALLBACK_MODEL` |
 | 검증기 모델 | `gemini-3.5-flash` | `research-center/verifier.yaml`의 `providers` → `gemini` → `model` |
 | 검증기 모델, 이번 한 번만 | 위 값 | `py research-center/verify.py <실행 폴더> --model <모델 이름>` |
 
 - 예비 모델은 기본 모델이 붐비거나(503) 한도 오류(429)로 5초, 10초, 20초 기다려 다시 해도 안 될 때 한 번 써요.
+- 예비 모델을 고를 때는 [Google 폐기 목록](https://ai.google.dev/gemini-api/docs/deprecations)에서 다른 모델로 넘어가는 이름인지 확인해요. `gemini-3.7-flash`는 `gemini-3.8-flash`가, `gemini-3.5-flash`(검증기)는 `gemini-3.6-flash`가 대신 답해요. 실제로 답한 모델은 실행 폴더의 `토큰_기록.jsonl`에서 봐요.
 - 검증기는 엔진과 다른 모델로 둬요. 리포트를 쓴 모델이 자기 글을 판정하지 않게 하고, 하루 한도도 모델마다 따로라서 엔진이 한도를 다 써도 검증기는 돌 수 있어요.
 - 웹 화면(`py app.py`)은 `--model`을 쓰지 않아서 늘 `verifier.yaml`의 모델로 검증해요.
 - `engine/`, `research-center/`는 조원이 읽기만 하는 곳이에요(AGENTS.md 1번). 모델을 바꾸고 싶으면 엔진 담당에게 알리거나, 내 레포로 가져가서 바꿔요(README의 "내 레포로 가져가서 디벨롭하기").
@@ -25,6 +26,7 @@
 실패한 요청도 한도에서 빠질 수 있어요(12/22에는 기본 모델에 24번째 요청에서 429). 그래서 엔진은 실행을 시작하기 전에 오늘 이미 보낸 요청을 답 받은 것과 실패한 것으로 나눠 세어 보여 주고(실패는 실행 폴더의 `실패_요청.jsonl`에 바로바로 남아요), 남은 횟수가 문제없는 실행 한 번(7번)보다 적으면 시작하지 않아요. 실패한 요청을 모두 한도에서 뺀 것으로 세기 때문에, 화면의 남은 횟수는 실제보다 적게 나올 수 있어요. 반대로 다른 PC나 Colab에서 같은 키로 부른 요청은 이 PC의 기록에 없어서 세지 못하니, 실제 남은 횟수는 화면에 나온 것보다 적을 수 있어요.
 
 - 리포트 한 번: 고칠 것이 없으면 7번, 많으면 최대 28번(품질 점검 1바퀴 기준).
+- 답을 받은 호출마다 토큰 수와 실제로 답한 모델이 실행 폴더의 `토큰_기록.jsonl`에 한 줄씩 남아요(엔진과 검증기 모두). 비용은 이 숫자에 Google 요금표의 단가를 곱해서 봐요. 생각 토큰은 출력 단가예요.
 - 질문이 지난번과 같으면 Gemini를 다시 부르지 않고 저장된 답을 써서 횟수가 줄어요.
 - 검증기는 자기 모델의 한도를 따로 써요. 배심원 수(`verifier.yaml`의 `jurors`)만큼 호출이 늘어요.
 
@@ -51,7 +53,7 @@
 엔진은 Google 라이브러리로 Gemini만 불러요. 바꾸려면 아래를 함께 고쳐야 해요.
 
 - `engine/engine.py`의 `_call_gemini`: 실제로 AI를 부르는 곳. 다른 회사 라이브러리로 부르는 함수가 새로 필요해요.
-- `research-center/pipeline.py`의 `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `_Caller`(키 전달), `_failures_logged`(Google 라이브러리를 가로채 실패를 기록함), `_limit_hit`과 `calls_since`(Gemini 오류 글의 "PerDay"로 하루 한도를 알아봄), `DAILY_LIMIT`(`.env`에 `GEMINI_DAILY_LIMIT`이 없을 때 쓰는 Gemini 무료 한도 20번).
+- `research-center/pipeline.py`의 `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `_Caller`(키 전달), `_failures_logged`와 `usage_logged`(Google 라이브러리를 가로채 실패와 토큰 수를 기록함), `_limit_hit`과 `calls_since`(Gemini 오류 글의 "PerDay"로 하루 한도를 알아봄), `DAILY_LIMIT`(`.env`에 `GEMINI_DAILY_LIMIT`이 없을 때 쓰는 Gemini 무료 한도 20번).
 - 키 이름: `app.py`, `run.py`, `notebooks/research_center.ipynb`가 `GEMINI_API_KEY`를 읽어요.
 - 테스트: `research-center/test_pipeline.py`가 Gemini 오류 모양을 흉내 내서 확인해요.
 

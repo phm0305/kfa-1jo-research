@@ -319,6 +319,19 @@ def test_a_cap_without_preferred_shares_is_labelled_on_the_page():
     assert [x for x in labels if "우선주 제외" in x] == ["시가총액 (M4) 우선주 제외"]
 
 
+def test_page_4_gets_the_engines_cap_even_when_the_close_is_after_the_fiscal_year():
+    import web_report as w
+    bundle = market_bundle()
+    records = pd.concat([bundle.records, owner_rows()], ignore_index=True)
+    metrics = m.valuation_metrics(records, bundle.prices, bundle.shares, "", 2026, 2)
+    page = w.report_data(p.Bundle("004370", "농심", 2025, records, metrics, bundle.sources, prices=bundle.prices, shares=bundle.shares), {}, None)
+
+    details, cap = page["valuation"]["details"], metrics.set_index("지표").loc["시가총액"]
+    assert not [x for x in page["key_metrics"] if x["label"].startswith("시가총액")]
+    assert {"label": "시가총액", "value": round(cap["값"], 2), "unit": "원", "id": cap["metric_id"]} in details["market"]
+    assert f"시가총액 = {cap['계산식']}" in details["notes"]["market"]
+
+
 def test_a_stale_close_blocks_only_the_price_based_metrics():
     metrics = metrics_for(prices_days=("2026-11-12",)).set_index("지표")
 

@@ -24,7 +24,7 @@ import pandas as pd  # noqa: E402
 
 from engine import _complete_rid  # noqa: E402
 from market import LISTED, PREF_CLOSE, SHARES_ITEMS  # noqa: E402
-from pipeline import drop_code_numbers, link_cited_numbers  # noqa: E402
+from pipeline import USAGE_LOG, drop_code_numbers, link_cited_numbers, usage_logged  # noqa: E402
 from web_report import DATA_BLOCK, _fill_block  # noqa: E402
 
 VERIFIER = ROOT / "verifier" / "maesu-objection"
@@ -227,7 +227,8 @@ def verify(run_dir, mock, model=None):
         previous_model.write_text(used, encoding="utf-8")
     (out / "rid_map.json").write_text(json.dumps(rid_map, ensure_ascii=False, indent=1), encoding="utf-8")
     from tribunal.runner import run
-    run(out / "report.json", mock=mock, n_jurors=cfg["jurors"], out_root=run_dir, cfg=cfg, run_id=OUT)
+    with usage_logged(run_dir / USAGE_LOG, "검증기"):
+        run(out / "report.json", mock=mock, n_jurors=cfg["jurors"], out_root=run_dir, cfg=cfg, run_id=OUT)
     result = summary_by_part(run_dir, used)
     show(run_dir, result)
     return result

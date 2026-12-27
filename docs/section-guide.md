@@ -79,6 +79,7 @@
 | `valuation.method`, `valuation.method_reason` | 적용 방식과 이유. 지금은 "확인 필요"와 빈칸 |
 | `valuation.bps`, `valuation.multiples[]`, `valuation.target_multiple` | BPS(원), 민감도 표의 배수 목록, 목표 배수 |
 | `valuation.conclusion` | 4쪽 글 전체 |
+| `valuation.details.market[]`, `valuation.details.notes.market` | 엔진이 계산한 EPS, BPS, 시가총액, PER, PBR(`label`, `value`, `unit`, `id` M#)과 그 계산식. 시가총액 단위는 원이고, 계산하지 못한 지표는 `value`가 null이에요 |
 | `conclusion.points[]` | 5쪽 투자포인트. 하나마다 `text`, `refs`(근거가 된 패널 이름 목록). 빈 칸과 "해당 없음" 칸은 이미 빠져 있어요 |
 | `pages["2"]` (1~5쪽 모두) | 그 쪽의 `{소제목: 글}`. 지시서 머리말의 소제목 순서 그대로예요. 비어 있거나 "해당 없음"으로 시작하는 칸도 소제목은 남고 글만 `""`이라서, 숨길지 보여 줄지 조각이 정해요. 쪽 번호는 `"2"`처럼 따옴표 안에 써요 |
 | `verification`, `cite_sources`, `sources` | 검증 기록지와 출처. 엔진 몫이라 읽기만 해요 |
