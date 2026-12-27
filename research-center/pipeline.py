@@ -27,7 +27,7 @@ import yaml
 
 import dummy
 from collect import KST, QUARTER_END, REVIEW, CollectError, SkipStep, collect_dart, get_key, is_blank, now_kst, to_number
-from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, FACT_KINDS, excerpts, is_total_row,
+from dart_doc import (COMPANY_SOURCE, DOC_SOURCE_BUSINESS, DOMESTIC, INTERNAL_SALES, KSIC_AS_OF, KSIC_REVISION, KSIC_SOURCE, KSIC_URL, NO_TABLE, FACT_KINDS, excerpts, is_total_row,
                       fact_tables, fetch_document, industry_code, industry_name, load_document, report_rcept_no, segment_sales)
 from excerpt_check import excerpt_check
 from engine import (COMPUTED, FIX, METRIC_COLUMNS, METRIC_SPECS, RETRY_CODES, UNITS, MetricSpec, ask_claims, build_sources, check_claims, claims_prompt,
@@ -173,10 +173,6 @@ def build_bundle(stock_code, year, n_years, api_key):
                          for y in years[1:]], ignore_index=True)
     metrics["metric_id"] = [f"M{n}" for n in range(1, len(metrics) + 1)]
     url = f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
-    source_ids = {(row["출처"], row["출처 URL"]): row["source_id"] for _, row in sources.iterrows()}
-    # shortcut: an excerpt whose source has no rows (II-4 table not found) shows no S#; give it a source row if that happens.
-    found = [{**e, "id": f"E{n}", "source_id": source_ids.get((e["출처"], e["출처 URL"]), "")}
-             for n, e in enumerate([*excerpts(root, EXCERPT_SECTIONS, EXCERPT_MAX_CHARS, url), *failed], 1)]
     # A failed overview call must not stop the run: the industry part's prompt says what to do without a code.
     try:
         code, code_problem = industry_code(stock_code, api_key), ""
@@ -217,6 +213,7 @@ def build_bundle(stock_code, year, n_years, api_key):
     metrics = pd.concat([metrics, main_share_metrics(segments, stock_code, year, years, len(metrics) + 1)], ignore_index=True)
     facts, fact_problems = fact_tables(root, year, api_rows)
     sources, facts = attach_rows(sources, facts)
+    sources, found = tag_excerpts(sources, [*excerpts(root, EXCERPT_SECTIONS, EXCERPT_MAX_CHARS, url), *failed], year)
     return Bundle(stock_code, name, year, records, metrics, sources, segments, tuple(found), tuple(problems),
                   code, code_problem, name_found, name_problem, prices, price_error, stale, shares, shares_error,
                   facts=facts, fact_problems=tuple(fact_problems))
@@ -241,6 +238,24 @@ def attach_rows(sources, rows):
     return pd.concat([sources, new.assign(source_id=sid)], ignore_index=True), tagged.assign(source_id=sid)
 
 
+def tag_excerpts(sources, found, year):
+    """(sources, excerpts with E# and S#). Runs after every table is attached, because the filing text may get its S#
+    only from the last one; a source no table came from is added at the end, so an excerpt never lacks its S#."""
+    tagged = []
+    for n, e in enumerate(found, 1):
+        same = sources.loc[(sources["출처"] == e["출처"]) & (sources["출처 URL"] == e["출처 URL"]), "source_id"]
+        if same.empty:
+            sid = f"S{len(sources) + 1}"
+            sources = pd.concat([sources, pd.DataFrame([{
+                "source_id": sid, "출처": e["출처"], "출처 URL": e["출처 URL"], "줄 수": 0, "수집 방법": "1 공식 API",
+                "신뢰도": "중" if e["출처"] == DOC_SOURCE_BUSINESS else "상", "기준일 범위": f"{year}-{QUARTER_END[4]}"}])],
+                ignore_index=True)
+        else:
+            sid = same.iloc[0]
+        tagged.append({**e, "id": f"E{n}", "source_id": sid})
+    return sources, tagged
+
+
 def append_source(sources, collect):
     """Rows from collect() tagged with the next S#, so every existing S# and rid keeps its number.
     A failed collection returns no rows and its reason; the run goes on without them."""
@@ -261,7 +276,8 @@ EXPORT_MEANING = " (II-4 표의 수출 칸이라 연결 자회사가 해외에�
 EXPORT_FORMULA = "II-4 매출실적 표 총계 줄의 수출 ÷ 합계 × 100" + EXPORT_MEANING
 OVERSEAS_SHARE = "해외 매출 비중"
 OVERSEAS_FORMULA = "연결 영업부문 지역 표의 국내 외 지역 외부매출 합 ÷ 지역합계 외부매출 × 100 (조정·제거 칸은 뺌)"
-DOMESTIC = ("한국", "국내")
+REGION_EXPORT_FORMULA = ("II-4 지역별 매출 표({basis} 기준)의 수출 지역 합 ÷ 계 × 100 "
+                         "(본사가 판 매출만이라 해외 자회사가 현지에서 판 매출은 들어가지 않음)")
 MAIN_SHARE = "주력 품목 매출 비중"
 MAIN_FORMULA = "II-4 매출실적 표에서 주력 품목 합계 ÷ 총계 줄 합계 × 100"
 NOT_A_PRODUCT = ("합계", "총계", "소계", "에누리", "기타")
@@ -317,8 +333,10 @@ def main_share_metrics(segments, stock_code, year, years, first_number):
                                       "source_id": [], "기준일": f"{y}-12-31", "상태": REVIEW, "이유": reason}],
                                     columns=METRIC_COLUMNS))
             continue
+        internal = (" (품목 금액에는 부문 간 내부거래가 들어 있고 총계에는 빠져 있음)"
+                    if rows.loc[rows["품목"] == main, "비고"].fillna("").str.contains(INTERNAL_SALES).any() else "")
         part, whole = f"품목 매출({main}, 합계)", f"품목 매출({total}, 합계)"
-        out.append(compute_metrics(rows, [MetricSpec(MAIN_SHARE, "%", f"{part} ÷ {whole} × 100", "ratio", (part, whole))],
+        out.append(compute_metrics(rows, [MetricSpec(MAIN_SHARE, "%", f"{part} ÷ {whole} × 100{internal}", "ratio", (part, whole))],
                                    stock_code, f"{y}-12-31"))
     metrics = pd.concat(out, ignore_index=True)
     metrics["metric_id"] = [f"M{n}" for n in range(first_number, first_number + len(metrics))]
@@ -328,7 +346,10 @@ def main_share_metrics(segments, stock_code, year, years, first_number):
 def export_share_metrics(segments, stock_code, years, first_number):
     """수출 비중 per year, numbered from first_number: the II-4 총계 row's 수출 ÷ its 합계 × 100, computed by the
     engine so its rules for missing, flagged and non-positive inputs hold. The 총계 row is the one dart_doc checks
-    the table against (is_total_row)."""
+    the table against (is_total_row). Without such a column, the II-4 table of 내수 and 수출 regions is used."""
+    regional = segments[segments["항목"].str.startswith("지역별 매출(")] if len(segments) else segments
+    if len(regional):
+        return _region_export_metrics(regional, years, first_number)
     rows = business_products(segments)
     total, reason = _total_row_name(rows)
     reason = reason or ("II-4 매출실적 표 총계 줄에 수출 칸이 없음 (내수·수출 구분이 없는 표)"
@@ -348,28 +369,50 @@ def export_share_metrics(segments, stock_code, years, first_number):
     return metrics
 
 
+def _share_row(name, formula, y, part, total, reason):
+    """One share metric whose numerator adds several rows, which the engine's two-input kinds cannot, under the rules
+    compute_metrics keeps: a blank or flagged input or a non-positive total gives no value."""
+    used = pd.concat([part, total])
+    reason = (reason or ("입력 줄이 확인 필요이거나 비어 있음" if (used["상태"] == REVIEW).any() or used["값"].map(is_blank).any() else
+                         f"{'지역합계' if name == OVERSEAS_SHARE else '계'}가 0 이하" if float(total["값"].iloc[0]) <= 0 else ""))
+    value = None if reason else float(part["값"].astype(float).sum()) / float(total["값"].iloc[0]) * 100
+    return {"지표": name, "값": value, "단위": "%", "계산식": formula, "입력 rid": used["rid"].tolist(),
+            "source_id": sorted(set(used["source_id"])), "기준일": f"{y}-12-31",
+            "상태": REVIEW if reason else COMPUTED, "이유": reason}
+
+
+def _region_export_metrics(regional, years, first_number):
+    out = []
+    for y in years:
+        rows = regional[regional["기준일"] == f"{y}-12-31"]
+        total = rows[rows["항목"] == "지역별 매출(계)"]
+        out.append(_share_row(EXPORT_SHARE, REGION_EXPORT_FORMULA.format(basis=regional["기준"].iloc[0]), y,
+                              rows[rows["항목"].str.startswith("지역별 매출(수출")], total,
+                              "" if len(total) == 1 else f"II-4 지역별 매출 표에 {y}년 계가 없음"))
+    metrics = pd.DataFrame(out, columns=METRIC_COLUMNS)
+    metrics["metric_id"] = [f"M{n}" for n in range(first_number, first_number + len(metrics))]
+    return metrics
+
+
 def overseas_share_metrics(segments, years, first_number):
     """해외 매출 비중 per year from the segment note's region table: every region but the one domestic column, the
-    total and 조정·제거, over the total. The engine's metric kinds take two inputs, so the rules compute_metrics keeps
-    (a blank or flagged input, a non-positive total gives no value) are applied here."""
+    total and 조정·제거, over the total."""
     regions = segments[segments["항목"].str.startswith("지역 외부매출(")] if len(segments) else segments
     out = []
     for y in years:
         rows = regions[regions["기준일"] == f"{y}-12-31"] if len(regions) else regions
-        names = rows["항목"].str.extract(r"^지역 외부매출\((.+)\)$")[0] if len(rows) else pd.Series(dtype=str)
+        if rows.empty:
+            reason = (f"사업보고서 연결 주석의 지역 표에는 당기와 전기만 있어 {y}년 값이 없음" if len(regions) and y <= years[-1] - 2
+                      else "연결 영업부문 지역 표가 묶음에 없음")
+            out.append({"지표": OVERSEAS_SHARE, "값": None, "단위": "%", "계산식": OVERSEAS_FORMULA, "입력 rid": [],
+                        "source_id": [], "기준일": f"{y}-12-31", "상태": REVIEW, "이유": reason})
+            continue
+        names = rows["항목"].str.extract(r"^지역 외부매출\((.+)\)$")[0]
         domestic, total = rows[names.isin(DOMESTIC)], rows[names.str.contains("합계", na=False)]
         foreign = rows[~names.isin(DOMESTIC) & ~names.str.contains("합계|조정|제거", na=False)]
-        used = pd.concat([foreign, total])
-        reason = ("연결 영업부문 지역 표가 묶음에 없음" if rows.empty else
-                  f"국내 칸을 하나로 못 고름: {names[names.isin(DOMESTIC)].tolist()}" if len(domestic) != 1 else
-                  "지역합계 칸을 하나로 못 고름" if len(total) != 1 else
-                  "입력 줄이 확인 필요이거나 비어 있음" if (used["상태"] == REVIEW).any() or used["값"].map(is_blank).any() else
-                  "지역합계가 0 이하" if float(total["값"].iloc[0]) <= 0 else "")
-        value = None if reason else float(foreign["값"].astype(float).sum()) / float(total["값"].iloc[0]) * 100
-        out.append({"지표": OVERSEAS_SHARE, "값": value, "단위": "%", "계산식": OVERSEAS_FORMULA,
-                    "입력 rid": [] if rows.empty else used["rid"].tolist(),
-                    "source_id": [] if rows.empty else sorted(set(used["source_id"])), "기준일": f"{y}-12-31",
-                    "상태": REVIEW if reason else COMPUTED, "이유": reason})
+        out.append(_share_row(OVERSEAS_SHARE, OVERSEAS_FORMULA, y, foreign, total,
+                              f"국내 칸을 하나로 못 고름: {names[names.isin(DOMESTIC)].tolist()}" if len(domestic) != 1 else
+                              "지역합계 칸을 하나로 못 고름" if len(total) != 1 else ""))
     metrics = pd.DataFrame(out, columns=METRIC_COLUMNS)
     metrics["metric_id"] = [f"M{n}" for n in range(first_number, first_number + len(metrics))]
     return metrics

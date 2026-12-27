@@ -48,7 +48,12 @@ _ATTR = re.compile(rf'({_NAME})="([^"<>]*)"')
 _STRAY_AMP = re.compile(r"&(?![A-Za-z]+;|#\d+;|#x[0-9A-Fa-f]+;)")
 _UNIT = re.compile(r"단위\s*:\s*([^)\s]+)")
 _RCPNO = re.compile(r"rcpNo=(\d{14})")
-UNIT_SCALE = {"원": 1, "천원": 10 ** 3, "백만원": 10 ** 6}
+UNIT_SCALE = {"원": 1, "천원": 10 ** 3, "백만원": 10 ** 6, "억원": 10 ** 8}
+# Units of II-4 tables with a 내수·수출·합계 column. The two filings in 억원 have none: Samsung's is read by its table
+# titles (_titled_sales), and KEPCO's company-name column would be taken for that column.
+KIND_COLUMN_UNITS = ("원", "천원", "백만원")
+DOMESTIC = ("한국", "국내")
+INTERNAL_SALES = "부문 간 내부거래를 포함한 금액"
 
 
 def industry_code(stock_code, api_key):
@@ -221,10 +226,19 @@ def _note_tables(group):
             yield period, unit, grid
 
 
+def _is_net_sales_by_region(grid):
+    """Samsung 2025: one 순매출액 row over 국내, 미주, ... and 지역 합계."""
+    header, data, first = _split(grid)
+    names = [_key(c) for c in header[-1][first:]] if header else []
+    return (any(_key(r[0]) == "순매출액" for r in data) and sum(n in DOMESTIC for n in names) == 1
+            and names[-1] == "지역합계")
+
+
 def _region_rows(grid, unit, year, records):
     header, data, first = _split(grid)
     names = [_key(c) for c in header[-1][first:]]
-    wanted = {"외부고객으로부터의수익": ("지역 외부매출", "매출액(연간)"), "부문영업손익": ("지역 부문영업손익", "영업이익(연간)")}
+    wanted = ({"순매출액": ("지역 외부매출", "매출액(연간)")} if _is_net_sales_by_region(grid) else
+              {"외부고객으로부터의수익": ("지역 외부매출", "매출액(연간)"), "부문영업손익": ("지역 부문영업손익", "영업이익(연간)")})
     rows, problems = [], []
     for row in data:
         if _key(row[0]) not in wanted:
@@ -235,8 +249,8 @@ def _region_rows(grid, unit, year, records):
                  for n, raw in zip(names, row[first:])]
         problems += [_sum_problem(values[:-1], values[-1], f"{year} {item}"),
                      _check_total(values[-1], unit, _api_value(records, api_item, year), f"{year} {item}")]
-    if len(rows) != 2 * len(names):
-        problems.append(f"{year} 지역 표에서 외부매출·부문영업손익 줄을 못 찾음")
+    if len(rows) != len(wanted) * len(names):
+        problems.append(f"{year} 지역 표에서 {'·'.join(item.removeprefix('지역 ') for item, _ in wanted.values())} 줄을 못 찾음")
     return rows, problems
 
 
@@ -291,6 +305,65 @@ def _business_sales_rows(grid, unit, year, records):
     return rows, problems
 
 
+def _titled_sales(section, year, records):
+    """II-4 tables told apart by their titles, as Samsung 2025 writes them: [(label, rows, problems, grid)].
+    '주요 제품별 매출실적' has products but no total, so the total comes from the division table above it.
+    '주요 지역별 매출 현황' has 내수 and 수출 rows, and its footnote says whether it is 별도 or 연결."""
+    heading, unit, tables = "", None, []
+    for node in _nodes(section):
+        grid = _grid(node) if node.tag == "TABLE" else None
+        if grid and _split(grid):
+            tables.append({"heading": heading, "unit": unit, "grid": grid, "note": ""})
+            continue
+        text = _text(node)
+        if m := _UNIT.search(text):
+            unit = m.group(1)
+        elif text.startswith("※") and tables:
+            tables[-1]["note"] += text
+        elif text:
+            heading = text
+
+    def read(table):
+        header, data, first = _split(table["grid"])
+        names = header[-1][first:] if header else []
+        top_kisu = max((int(m.group(1)) for c in names if (m := _KISU.search(c))), default=0)
+        years = [_period(c, year, top_kisu) for c in names]
+        plain = table["unit"] in UNIT_SCALE and years == [year - i for i in range(len(years))]
+        return (years, [(r[:first], r[first:]) for r in data]) if plain else (None, None)
+
+    def row(name, table, y, raw, **extra):
+        return {"항목": name, "값": raw, "단위": table["unit"], "기준일": f"{y}-12-31", **extra}
+
+    out = []
+    product = next((t for t in tables[1:] if re.search(r"제품별\s*매출", t["heading"]) and _split(t["grid"])[2] == 1), None)
+    years, products = read(product) if product else (None, None)
+    whole_years, divisions = read(tables[0]) if product else (None, None)
+    if years and years == whole_years and all(is_total_row(c) for c in divisions[-1][0]):
+        note = {"비고": INTERNAL_SALES} if "내부거래를 포함" in product["note"] else {}
+        rows, problems = [], []
+        for i, y in enumerate(years):
+            total = _number(divisions[-1][1][i])
+            rows += [row(f"품목 매출({labels[0]}, 합계)", product, y, cells[i], **note) for labels, cells in products]
+            rows.append(row("품목 매출(합계, 합계)", tables[0], y, divisions[-1][1][i]))
+            problems += [_sum_problem([_number(cells[i]) for _, cells in divisions[:-1]], total, f"{y} II-4 부문"),
+                         _check_total(total, tables[0]["unit"], _api_value(records, "매출액(연간)", y), f"{y} II-4 매출 총계")]
+        out.append(("II-4 주요 제품별 매출실적 표", rows, problems, product["grid"]))
+
+    region = next((t for t in tables if re.search(r"지역별\s*매출", t["heading"])), None)
+    years, regions = read(region) if region else (None, None)
+    if years and {_key(labels[0]) for labels, _ in regions} == {"내수", "수출", "계"}:
+        basis = [b for b in ("별도", "연결") if b in region["note"]]
+        rows, problems = [], [] if len(basis) == 1 else ["II-4 지역별 매출 표가 별도인지 연결인지 모름"]
+        for i, y in enumerate(years):
+            rows += [row(f"지역별 매출({', '.join(dict.fromkeys(labels))})", region, y, cells[i],
+                         기준=basis[0] if len(basis) == 1 else "해당 없음") for labels, cells in regions]
+            problems.append(_sum_problem([_number(c[i]) for labels, c in regions if _key(labels[0]) != "계"],
+                                         next(_number(c[i]) for labels, c in regions if _key(labels[0]) == "계"),
+                                         f"{y} II-4 내수·수출"))
+        out.append(("II-4 주요 지역별 매출 현황 표", rows, problems, region["grid"]))
+    return out
+
+
 def _to_records(rows, problems, *, source, reliability, url, rcept_no, records):
     """Shared-engine rows; when any check failed every row of that table is 확인 필요 with the reasons."""
     out = collect_table(pd.DataFrame(rows), level=1, source=source, source_url=url, reliability=reliability,
@@ -317,15 +390,15 @@ def segment_sales(root, year, records):
         problems.append(f"연결 주석 영업부문 표({SEGMENT_GROUP})를 못 찾음")
     for period, unit, grid in (_note_tables(group) if group is not None else ()):
         y = year if period == "당기" else year - 1
-        is_region = any(_key(r[0]) == "외부고객으로부터의수익" for r in grid if r)
+        is_region = any(_key(r[0]) == "외부고객으로부터의수익" for r in grid if r) or _is_net_sales_by_region(grid)
         reader = _region_rows if is_region else _product_rows
         if unit not in UNIT_SCALE or period is None:
             problems.append(f"영업부문 표의 단위나 당기·전기를 모름 ({unit}, {period})")
-            failed.append(("연결 주석 영업부문 표", _table_text(grid)))
+            failed.append(("연결 주석 영업부문 표", _table_text(grid), DOC_SOURCE_NOTE))
             continue
         if not is_region and not _product_axis(grid):
             problems.append(f"영업부문 표({period})가 품목·제품별인지 확인 못 함: 품목 매출로 쓰지 않음")
-            failed.append((f"연결 주석 영업부문 표 ({period}, 분류 모름)", _table_text(grid)))
+            failed.append((f"연결 주석 영업부문 표 ({period}, 분류 모름)", _table_text(grid), DOC_SOURCE_NOTE))
             continue
         rows, bad = reader(grid, unit, y, records)
         keys = [(r["항목"], r["기준일"]) for r in rows]
@@ -333,20 +406,29 @@ def segment_sales(root, year, records):
         # Column names read from a mostly blank header row (LG Chem 2025) repeat, and a repeated rid stops the bundle.
         if len(set(keys)) != len(keys) or taken & set(keys):
             problems.append(f"영업부문 표({period})의 칸 이름이 겹쳐 줄을 만들지 않음")
-            failed.append((f"연결 주석 영업부문 표 ({period}, 칸 이름 겹침)", _table_text(grid)))
+            failed.append((f"연결 주석 영업부문 표 ({period}, 칸 이름 겹침)", _table_text(grid), DOC_SOURCE_NOTE))
             continue
         out, bad = _to_records(rows, bad, source=DOC_SOURCE_NOTE, reliability="상", **meta)
         parts.append(out)
         problems += bad
         if bad:
-            failed.append((f"연결 주석 영업부문 표 ({period}, {'지역' if is_region else '품목'})", _table_text(grid)))
+            failed.append((f"연결 주석 영업부문 표 ({period}, {'지역' if is_region else '품목'})", _table_text(grid), DOC_SOURCE_NOTE))
 
     section = _section(root, BUSINESS_NOTE.format(4))
+    titled = [] if section is None else _titled_sales(section, year, records)
+    for label, rows, bad, grid in titled:
+        out, bad = _to_records(rows, bad, source=DOC_SOURCE_BUSINESS, reliability="중", **meta)
+        parts.append(out)
+        problems += bad
+        if bad:
+            failed.append((label, _table_text(grid), DOC_SOURCE_BUSINESS))
     tables = [] if section is None else [_grid(t) for t in section.iter("TABLE")]
     sales = next((i for i, g in enumerate(tables) if _split(g)), None)
     unit = next((m.group(1) for g in tables[:sales] for row in g for c in row if (m := _UNIT.search(c))), None) \
         if sales is not None else None
-    if sales is None or unit not in UNIT_SCALE:
+    if any("제품별" in label for label, *_ in titled):
+        pass
+    elif sales is None or unit not in KIND_COLUMN_UNITS:
         problems.append(f"II-4 매출실적 표({BUSINESS_NOTE.format(4)})를 못 찾았거나 단위를 모름")
     else:
         out, bad = _to_records(*_business_sales_rows(tables[sales], unit, year, records),
@@ -354,11 +436,11 @@ def segment_sales(root, year, records):
         parts.append(out)
         problems += bad
         if bad:
-            failed.append(("II-4 매출실적 표", _table_text(tables[sales])))
+            failed.append(("II-4 매출실적 표", _table_text(tables[sales]), DOC_SOURCE_BUSINESS))
 
     segments = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
-    return segments, problems, [{"절": None, "제목": t, "글": g, "출처": DOC_SOURCE_BUSINESS, "출처 URL": url,
-                                 "잘린 글자 수": 0} for t, g in failed]
+    return segments, problems, [{"절": None, "제목": t, "글": g, "출처": source, "출처 URL": url,
+                                 "잘린 글자 수": 0} for t, g, source in failed]
 
 
 FACT_KINDS = {"시장점유율": re.compile(r"시장\s*점유율"), "원재료 가격": re.compile(r"원재료.*가격\s*변동"),
@@ -472,15 +554,21 @@ def fact_tables(root, year, records):
     return out, problems
 
 
-def _blocks(el):
+def _nodes(el):
+    """The paragraphs and tables under el in reading order, without going inside a table."""
     for child in el:
-        if child.tag == "TABLE":
-            yield _table_text(_grid(child))
-        elif child.tag in ("P", "TITLE"):
-            if text := _text(child):
-                yield text
+        if child.tag in ("TABLE", "P", "TITLE"):
+            yield child
         else:
-            yield from _blocks(child)
+            yield from _nodes(child)
+
+
+def _blocks(el):
+    for node in _nodes(el):
+        if node.tag == "TABLE":
+            yield _table_text(_grid(node))
+        elif text := _text(node):
+            yield text
 
 
 def excerpts(root, numbers, max_chars, url):

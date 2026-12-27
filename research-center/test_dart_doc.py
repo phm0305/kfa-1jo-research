@@ -163,6 +163,51 @@ def test_share_and_price_tables_become_yearly_rows_with_the_box_in_the_name_and_
     assert "원재료 가격 표를 못 찾음" in problems
 
 
+def samsung_filing(tmp_path, exports=(90, 80), footnote="별도 기준의 내수ㆍ수출 매출 현황입니다"):
+    table = lambda rows: "<TABLE>" + "".join("<TR>" + "".join(f"<TD>{c}</TD>" for c in r) + "</TR>" for r in rows) + "</TABLE>"
+    unit, head = "<TABLE><TR><TD>(단위 : 억원)</TD></TR></TABLE>", ["제57기", "제56기"]
+    note = lambda ctx, total: (f'<TABLE><TR><TD>{ctx}</TD><TD>(단위 : 백만원)</TD></TR></TABLE>'
+                               + table([["", "국내", "미주", "지역 합계"], ["순매출액", "2,000", str(total - 2000), str(total)]]))
+    path = tmp_path / "filing.xml"
+    path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?><DOCUMENT><SECTION-2><TITLE ATOC="Y" AASSOCNOTE="L-0-2-4-L1">4. 매출</TITLE>'
+        "<P>가. 매출실적</P>" + unit + table([["부문", *head], ["DX", "90", "80"], ["기타", "10", "0"], ["합 계", "100", "80"]])
+        + "<P>(1) 주요 제품별 매출실적</P>" + unit + table([["구 분", *head], ["스마트폰 등", "40", "30"], ["메모리", "30", "35"]])
+        + "<P>※ 부문 등 간 내부거래를 포함하고 있습니다.</P><P>(3) 주요 지역별 매출 현황</P>" + unit
+        + table([["구 분", "구 분", *head], ["내수", "국내", "10", "20"], ["수출", "미주", *map(str, exports)], ["계", "계", "100", "100"]])
+        + f"<P>※ {footnote}</P></SECTION-2><TABLE-GROUP ACLASS=\"{{XBRL}}NT_C_D871100\">"
+        + note("당기", 10000) + note("전기", 8000) + "</TABLE-GROUP></DOCUMENT>", encoding="utf-8")
+    return load_document(path)
+
+
+def samsung_api():
+    rows = pd.DataFrame([{"항목": "매출액(연간)", "값": 10 ** 10, "기준일": "2025-12-31"}, {"항목": "매출액(연간)", "값": 8 * 10 ** 9, "기준일": "2024-12-31"}])
+    return c.finalize(rows, level=1, source="DART API", source_url=URL, reliability="상", basis="연결", unit="원",
+                      disclosed="20260310", stock_code="005930", stock_name="삼성전자")
+
+
+def test_eok_tables_found_by_title_give_products_exports_and_overseas_sales_with_their_basis(tmp_path):
+    api = samsung_api()
+
+    segments, problems, failed = segment_sales(samsung_filing(tmp_path), 2025, api)
+
+    assert (problems, failed) == ([], [])
+    got = {(r["항목"], r["기준일"][:4]): (r["값"], r["단위"], r["기준"]) for _, r in segments.iterrows()}
+    assert got[("품목 매출(스마트폰 등, 합계)", "2025")] == (40, "억원", "연결")
+    assert got[("품목 매출(합계, 합계)", "2024")] == (80, "억원", "연결")
+    assert got[("지역별 매출(수출, 미주)", "2025")] == (90, "억원", "별도")
+    assert got[("지역 외부매출(미주)", "2024")] == (6000, "백만원", "연결")
+
+
+def test_eok_region_table_that_does_not_add_up_or_hides_its_basis_is_flagged(tmp_path):
+    api = samsung_api()
+    for filing in ({"exports": (91, 80)}, {"footnote": "내수ㆍ수출 매출 현황입니다"}):
+        segments, problems, failed = segment_sales(samsung_filing(tmp_path, **filing), 2025, api)
+        regional = segments[segments["항목"].str.startswith("지역별 매출(")]
+        assert problems and set(regional["상태"]) == {c.REVIEW}
+        assert [f["제목"] for f in failed] == ["II-4 주요 지역별 매출 현황 표"]
+
+
 def test_a_segment_table_with_a_text_row_is_flagged_instead_of_stopping_the_bundle(tmp_path):
     # LG Chem 2025 shape: a sentence row sits between number rows of a table whose header names products
     path = tmp_path / "doc.xml"
